@@ -22,6 +22,9 @@ import {resolveInside} from './pm/paths.js';
 import {loadPlugins} from './pm/plugins.js';
 import {loadableModules} from './pm/versions.js';
 import {connectService, restartingServiceAfterChange, startServiceServer, type ServiceConnection} from './service.js';
+import {createLinkCommand} from './link/command.js';
+import {Pairings} from './link/pairing.js';
+import {LinkStore} from './link/store.js';
 import {readServerConfig} from './server/config.js';
 import {createHostServer} from './server/server.js';
 import {createUpdateCommand} from './update-command.js';
@@ -155,6 +158,10 @@ const hostCommands = [
 ];
 // The web server every module endpoint and the ui link share; it listens only in the service.
 const hostServer = createHostServer({config: readServerConfig(process.env), log: logger.child('server')});
+// The ui link's keys live in the host data; pending pairing codes only in the service's memory.
+const linkStore = process.env.YENA_DATA ? new LinkStore(path.join(stateDir, 'link')) : undefined;
+const linkPairings = new Pairings();
+hostCommands.push(createLinkCommand({store: linkStore, pairings: linkPairings, baseUrl: () => hostServer.baseUrl(), log: logger.child('link')}));
 setHostLog(logger);
 installProcessHooks(logger);
 

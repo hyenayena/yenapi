@@ -46,6 +46,9 @@ rebuild|Recreate the container (no image build; run build first)
 update|Update yenapi: git pull, build the image, recreate the container (modules: mod update in the app)
 ps|Container status
 logs|Container logs: the output of the yena service
+pair|Make a one-time code that pairs the yena app on a machine with this server: pair [name]
+devices|List the paired yena apps with their fingerprints
+forget|Unpair a yena app: forget <name>
 kill|Stop every console run and background chat in the container (the service starts again)
 sh|Open a shell in the container
 install|Install dependencies (npm install)
@@ -121,7 +124,7 @@ YENA_UID, YENA_GID|The user and group everything in the container runs as (defau
 NO_COLOR|Set to any value to turn off colours in this script and in console output
 YENA_COLOR=<depth>|Colour depth of console output: truecolor, 256, 16 or none (default: detected)
 YENA_HINTS=off|Do not print the hint: lines this script writes to stderr
-YENA_WEB_URL=<url>|Public address of yena's pages and /doer, e.g. https://yena.example.com
+YENA_WEB_URL=<url>|Public address of yenapi (the ui link, pages, /doer), e.g. https://yena.example.com
 YENA_WEB_PROXY=<proxy>|cloudflare behind a Cloudflare Tunnel: trust its client address and HTTPS
 YENA_WEB_PROXY_FROM=<ips>|Only these IPs or IPv4 CIDRs are the proxy (else any private address)
 YENA_UPDATE_CHECK=off|Do not look for yenapi and module updates after the service starts
@@ -508,6 +511,10 @@ fi
 case $cmd in
 	status | help | -h | --help | up | down | restart | build | rebuild | update | ps | logs | kill | \
 	sh | install | typecheck | test | compile | completion | __commands) ;;
+	pair | devices | forget)
+		set -- link "$cmd" "$@"
+		cmd=console
+		;;
 	console)
 		if [ $# -eq 0 ]; then
 			printf '%s\n' 'Usage: ./yenapi console <words>  (runs the words as a yena console line, e.g. ./yenapi console help)' >&2

@@ -744,6 +744,14 @@ test('claude code with arguments is forwarded as one console line', async () => 
 	const exec = (await argsOf(fx)).find(a => a.includes('--run'))!;
 	assert.deepEqual(exec.slice(exec.indexOf('--run')), ['--run', '--', 'claude', 'code', '--version']);
 });
+test('pair, devices and forget run the link console command with their words', async () => {
+	for (const words of [['pair', 'laptop'], ['pair'], ['devices'], ['forget', 'laptop']]) {
+		const fx = await makeFixture();
+		assert.equal(run(fx, words).status, 0, words.join(' '));
+		const exec = (await argsOf(fx)).find(a => a.includes('--run'))!;
+		assert.deepEqual(exec.slice(exec.indexOf('--run')), ['--run', '--', 'link', ...words]);
+	}
+});
 test('bash: two Tabs in one shell make one catalog call and none starts the container', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
 	const r = bash(fx, `t ./yenapi mod; t ./yenapi mod ''; t ./yenapi ''`, {STUB_PS: ''});

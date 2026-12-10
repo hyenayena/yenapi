@@ -1,7 +1,7 @@
 # yena link protocol v1 (draft)
 
 The contract between the **ui** (the yena app on the user's machine) and the **api** (the yenapi host itself, not a module) for everything the ui does: running console lines, the chat, terminal programs, the command catalogue and the modules' ui bundles.
-This file is normative. `vectors.json` (to come with the first implementation) holds byte-exact test vectors that both sides check. `yena` keeps a copy of this folder; neither side changes it alone.
+This file is normative. `vectors.json` holds byte-exact test vectors both sides check: the two Noise protocols (from cacophony), a pairing code and a fingerprint. `yena` keeps a copy of this folder; neither side changes it alone.
 
 Status: draft, not implemented.
 
@@ -21,8 +21,9 @@ Status: draft, not implemented.
 - Prologue of the Noise handshake: ASCII `yena-link/1\n` followed by the hello bytes and the chosen version byte, so the hello and the version cannot be changed on the way (no downgrade).
 
 ## Handshakes
-- Pair: `Noise_XXpsk3_25519_ChaChaPoly_SHA256`, the ui is the initiator, the PSK comes from the pairing code. After message 2 the ui checks that the api's static key equals the key in the code and aborts otherwise. The api looks the pairing id up among pending codes; an unknown or used id closes with 4001 and counts as a failure.
-- Connect: `Noise_IK_25519_ChaChaPoly_SHA256`, the ui is the initiator and knows the api's pinned static key; the api takes the ui's static from message 1 and accepts only the key of a paired, not revoked device.
+- The cipher is AESGCM, not ChaChaPoly as in the doer protocol: the ui runs on Bun, whose `node:crypto` has no ChaCha20-Poly1305.
+- Pair: `Noise_XXpsk3_25519_AESGCM_SHA256`, the ui is the initiator, the PSK comes from the pairing code. After message 2 the ui checks that the api's static key equals the key in the code and aborts otherwise. The api looks the pairing id up among pending codes; an unknown or used id closes with 4001 and counts as a failure.
+- Connect: `Noise_IK_25519_AESGCM_SHA256`, the ui is the initiator and knows the api's pinned static key; the api takes the ui's static from message 1 and accepts only the key of a paired, not revoked device.
 - Handshake payloads are empty; each handshake message is at most 1024 bytes; the handshake completes within 10 s of the upgrade. Every failure closes with 4001 and no detail.
 - Each connection gets fresh ephemeral keys (forward secrecy): a recorded connection stays unreadable even if a static key leaks later.
 
