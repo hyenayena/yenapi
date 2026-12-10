@@ -1,11 +1,8 @@
 #!/bin/sh
-# The container's main process (compose.yaml command): the yena service, which holds what every window shares
-# (the web server, the doers' connections, the scheduler) and runs their commands for the windows (src/service.ts).
-# It is started again when it ends: at once after a restart a window asked for (status 75), else after a pause that
-# grows while it keeps failing. YENA_SERVE=off keeps the old way: the container only waits and each ./yenapi runs it all.
-if [ "${YENA_SERVE:-on}" = off ]; then
-	exec sleep infinity
-fi
+# The container's main process (compose.yaml command): the yenapi service, which holds the web server, the doers'
+# connections and the scheduler and runs commands for console runs (src/service.ts).
+# It is started again when it ends: at once after a restart it asked for (status 75), else after a pause that
+# grows while it keeps failing.
 
 child=''
 stop() {

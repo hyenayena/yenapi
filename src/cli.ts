@@ -3,7 +3,7 @@ import {readFile, realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {register} from 'tsx/esm/api';
-import type {BuildInfo, HeadlessMain, Logger, ModuleMain, ServiceHandler, StartupAlert} from './api.js';
+import type {BuildInfo, HeadlessMain, Logger, ServiceHandler} from './api.js';
 import {createCredentialBroker} from './credentials.js';
 import {clearDevFailure, devLaunchTarget, publicDevFailure, errorFailure, isDevChild, reportReady, resetTerminal, runDevChild, writeDevFailure} from './dev-launch.js';
 import {createEventBus} from './events.js';
@@ -21,7 +21,6 @@ import {createModuleRegistry} from './pm/registry.js';
 import {resolveInside} from './pm/paths.js';
 import {loadPlugins} from './pm/plugins.js';
 import {loadableModules} from './pm/versions.js';
-import {createReload, RELAUNCH_ENV, takeRelaunch, UPDATE_STATUS} from './reload.js';
 import {connectService, restartingServiceAfterChange, startServiceServer, type ServiceConnection} from './service.js';
 import {createUpdateCommand} from './update-command.js';
 import {startUpdateCheck} from './updates.js';
@@ -36,7 +35,7 @@ const argv = process.argv.slice(2);
 const runMode = argv[0] === '--run';
 const runArgs = argv[1] === '--' ? argv.slice(2) : argv.slice(1);
 const catalogMode = argv[0] === '--catalog';
-// The background service: the container's main process (bin/serve), which every window talks to.
+// The service: the container's main process (bin/serve). yenapi has no window; the terminal UI is the yena app.
 const serveMode = argv[0] === '--serve';
 const oneShot = runMode || catalogMode;
 
@@ -46,7 +45,7 @@ async function ensureCore(logger: Logger): Promise<ResolvedModule[]> {
 	let {modules, skipped} = await resolveModules();
 	if (!findCore(modules)) {
 		if (catalogMode) throw new Error(`${CORE} is not installed`);
-		const print = (line: string) => (oneShot || serveMode ? console.error(line) : console.log(line));
+		const print = (line: string) => console.error(line);
 		logger.info('core missing, installing');
 		print('core is not installed, downloading…');
 		try {
@@ -70,12 +69,6 @@ async function ensureCore(logger: Logger): Promise<ResolvedModule[]> {
 	for (const r of refused) {
 		logger.warn('module not loaded', {module: r.name, reasons: r.reasons.length});
 		console.warn(`Warning: module ${r.name} not loaded: ${terminalText(r.reasons.join('; '), 600)}`);
-	}
-	if (refused.length > 0) {
-		alerts.push({
-			text: `${refused.length} module(s) not loaded: ${refused.map(r => r.name).join(', ')}. mod list shows why`,
-			detail: terminalText(refused[0]!.reasons[0]!, 300),
-		});
 	}
 	registerModuleHooks({
 		roots: overlayDir === undefined ? [modulesDir] : [modulesDir, overlayDir],
@@ -137,18 +130,23 @@ const rulesAccess = (build: BuildInfo) => ({
 	layout: async () => rulesLayout((await resolveModules()).modules, build.root?.path, dataDir),
 });
 const logOptions = {logger, stateDir, writable: process.env.YENA_DATA !== undefined};
-// Set once the app knows how it was started (relaunch) and where its checkout is (build info).
-let appReload: (() => void) | undefined;
-let appUpdate: (() => void) | undefined;
+// Set once the checkout is known (build info).
 let checkoutsNow: string[] = [root, '/workplace/yenapi'];
+// Set in the service process: it ends with the restart status and bin/serve starts it again.
+let restartSelf: (() => void) | undefined;
+const restartService = async () => {
+	if (restartSelf) return restartSelf();
+	if (!service) throw new Error('the yenapi service is not running; start it with ./yenapi up');
+	await service.restart();
+};
 const hostCommands = [
-	// After a change the service starts again with the new modules (the window keeps its own until reload).
+	// After a change the service starts again with the new modules.
 	restartingServiceAfterChange(modCommand, () => service),
 	createUpdateCommand({
 		stateDir,
 		checkouts: () => checkoutsNow,
 		log: logger.child('updates'),
-		restarts: () => ({...(appUpdate && {updateYenapi: appUpdate}), ...(appReload && {reload: appReload})}),
+		restartService,
 	}),
 	await createModeCommand({stateDir, codeRoot: root, writable: logOptions.writable, extraSettings: () => [logLevelSetting(logOptions)]}),
 	createLogCommand(logOptions),
@@ -158,18 +156,8 @@ installProcessHooks(logger);
 
 if (process.env.YENA_DATA) process.env.YENA_HOST_STATE = stateDir;
 
-const relaunch = takeRelaunch(process.env);
-// A window (and a one-shot run) sends the service commands to the background service when one runs.
+// A one-shot run sends the service commands to the service when it runs.
 const service: ServiceConnection | undefined = serveMode || catalogMode ? undefined : await connectService().catch(() => undefined);
-if (relaunch) {
-	const reload = createReload({log: logger});
-	// A reload may follow new modules: the service starts again too, so both run the same code.
-	appReload = () => {
-		void service?.restart();
-		reload();
-	};
-	appUpdate = createReload({log: logger, status: UPDATE_STATUS});
-}
 
 const devChild = isDevChild(process.env) && process.send !== undefined;
 let ready = false;
@@ -180,11 +168,10 @@ async function markReady() {
 	reportReady();
 }
 
-const alerts: StartupAlert[] = [];
 const devRoot = devLaunchTarget(process.env, root, await readMode(stateDir));
 if (devRoot !== undefined) {
 	logger.info('dev start', {devRoot});
-	const outcome = await runDevChild({devRoot, args: argv, env: relaunch ? {...process.env, [RELAUNCH_ENV]: '1'} : process.env, stateDir});
+	const outcome = await runDevChild({devRoot, args: argv, env: process.env, stateDir});
 	if (outcome.kind === 'done') {
 		logger.info('dev run ended', {code: outcome.code});
 		process.exit(outcome.code);
@@ -193,7 +180,6 @@ if (devRoot !== undefined) {
 	logger.warn('dev start failed, running the image', {devRoot});
 	const reason = terminalText(outcome.reason, 300).split('\n')[0];
 	console.error(`Warning: dev mode: ${devRoot} failed to start (${reason}); running the image`);
-	alerts.push({text: `Dev mode: ${devRoot} failed to start, running the image. Run fix to repair it.`, detail: reason});
 }
 
 async function main() {
@@ -210,14 +196,21 @@ async function main() {
 	if ((catalogMode || serveMode) && argv.length > 1) {
 		throw Object.assign(new Error(`${argv[0]} takes no arguments`), {exitCode: 2});
 	}
+	if (!oneShot && !serveMode) {
+		throw Object.assign(new Error('yenapi has no window: it runs as the service (--serve) or runs one console line (--run <words>, --catalog). The terminal UI is the yena app.'), {exitCode: 2});
+	}
 	const modules = await ensureCore(logger);
 	const {dir, manifest} = findCore(modules) as ResolvedModule;
-	if (oneShot || serveMode) return runHeadless(dir, manifest, modules);
-	if (!manifest.entry) throw new Error(`${CORE}/yena.json has no "entry"`);
-	const entry = await resolveInside(dir, manifest.entry, 'entry');
+	return runHeadless(dir, manifest, modules);
+}
 
-	const mod = (await import(pathToFileURL(entry).href)) as {default?: ModuleMain};
-	if (typeof mod.default !== 'function') throw new Error(`${manifest.entry} must export a default function`);
+async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedModule[]) {
+	if (!manifest.headless) {
+		throw new Error(`${CORE} ${manifest.version} cannot run commands from the terminal; update it with: mod update ${CORE}`);
+	}
+	const file = await resolveInside(dir, manifest.headless, 'headless');
+	const mod = (await import(pathToFileURL(file).href)) as {default?: HeadlessMain};
+	if (typeof mod.default !== 'function') throw new Error(`${manifest.headless} must export a default function`);
 
 	const events = createEventBus();
 	logger.info('modules discovered', {
@@ -236,52 +229,10 @@ async function main() {
 		credentials,
 		rules: rulesAccess(build),
 	});
-	logger.info('core loaded', {module: manifest.name, version: manifest.version});
-	if (!rulesSlot.current()) {
+	if (!rulesSlot.current() && serveMode) {
 		logger.warn('rules module not loaded');
 		console.warn(`Warning: the ${RULES_MODULE} module is not loaded, so the modules that need it are off and no module data can be exported; run: mod install ${RULES_MODULE}`);
 	}
-	// The checkout the user updates on the host: the dev working copy, the root in dev mode, or the container's copy.
-	const checkouts = [build.root?.workCopy, root, '/workplace/yenapi'].filter((d): d is string => typeof d === 'string');
-	checkoutsNow = checkouts;
-	const updates = await startUpdateCheck({stateDir, checkouts, events, log: logger.child('updates')}).catch(() => undefined);
-	if (updates) alerts.push(updates);
-	await mod.default({
-		commands: [...hostCommands, ...plugins],
-		dataDir: await moduleDataDir(manifest.name),
-		events,
-		log: logger.child('core'),
-		modules: createModuleRegistry({hostVersion: build.version, log: logger.child('modules'), rules: rulesSlot.current}),
-		build,
-		...(alerts.length > 0 && {alerts}),
-		...(appReload && {reload: appReload}),
-		...(service && {service}),
-	});
-	await markReady();
-}
-
-async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedModule[]) {
-	if (!manifest.headless) {
-		throw new Error(`${CORE} ${manifest.version} cannot run commands from the terminal; update it with: mod update ${CORE}`);
-	}
-	const file = await resolveInside(dir, manifest.headless, 'headless');
-	const mod = (await import(pathToFileURL(file).href)) as {default?: HeadlessMain};
-	if (typeof mod.default !== 'function') throw new Error(`${manifest.headless} must export a default function`);
-
-	const events = createEventBus();
-	const build = await buildInfo(modules);
-	const plugins = await loadPlugins({
-		modules,
-		host: {commands: hostCommands},
-		events,
-		dataDirFor: moduleDataDir,
-		log: line => console.warn(`Warning: ${line}`),
-		logger,
-		build,
-		devFailure: () => publicDevFailure(stateDir),
-		credentials,
-		rules: rulesAccess(build),
-	});
 	const started = Date.now();
 	let status = 'ok';
 	const yena = {
@@ -293,7 +244,13 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		build,
 		...(service && {service}),
 	};
-	if (serveMode) return runService(mod.default, yena, manifest);
+	if (serveMode) {
+		// The checkout the user updates on the server: the dev working copy, the root in dev mode, or the container's copy.
+		checkoutsNow = [build.root?.workCopy, root, '/workplace/yenapi'].filter((d): d is string => typeof d === 'string');
+		const updates = await startUpdateCheck({stateDir, checkouts: checkoutsNow, events, log: logger.child('updates')}).catch(() => undefined);
+		if (updates) logger.info('updates offered', {text: updates.text});
+		return runService(mod.default, yena, manifest);
+	}
 	await markReady();
 	try {
 		await mod.default(yena, catalogMode ? {args: [], catalog: true} : {args: runArgs});
@@ -311,11 +268,12 @@ async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0],
 	await main(yena, {args: [], serve: {listen: h => void (handler = h)}});
 	if (!handler) throw new Error(`${CORE} ${manifest.version} cannot run as the background service; update it with: mod update ${CORE}`);
 	const log = logger.child('service');
-	// The restart a window asks for ends the process; bin/serve starts it again at once.
+	// A restart (asked by a console run or by update) ends the process; bin/serve starts it again at once.
 	const restart = () => {
 		process.exitCode = RESTART_STATUS;
 		setTimeout(() => process.exit(RESTART_STATUS), 300).unref();
 	};
+	restartSelf = restart;
 	await startServiceServer({handler, log, restart});
 	logger.info('service started', {modules: yena.commands.length});
 	console.error('yena service running');
@@ -343,7 +301,6 @@ main().then(
 		const shown = terminalText(raw, 4 * 1024).split('\n').slice(0, 21);
 		console.error(`Error: ${shown.join('\n')}`);
 		const code = (error as {exitCode?: unknown} | null)?.exitCode === 2 ? 2 : 1;
-		if (oneShot || serveMode || (devChild && !ready)) finish(code);
-		else process.exitCode = 1;
+		finish(code);
 	},
 );

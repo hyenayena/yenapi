@@ -8,11 +8,8 @@ export type UpdateCommandDeps = {
 	/** The checkouts to look in, as for the start check (known only once the build info is read). */
 	checkouts: () => string[];
 	log: Logger;
-	/**
-	 * How this run can end so the yenapi script starts it again (only when started with ./yenapi or ./yenapi start):
-	 * updateYenapi exits with 76 (the script pulls, builds, recreates and starts it), reload with 75 (the new modules load).
-	 */
-	restarts: () => {updateYenapi?: () => void; reload?: () => void};
+	/** Starts the service again so it loads the new modules; throws when there is no service to restart. */
+	restartService?: () => Promise<void> | void;
 	check?: (deps: CheckDeps) => Promise<UpdateReport>;
 	updateModules?: (names: string[], log: (line: string) => void) => Promise<void>;
 };
@@ -32,10 +29,10 @@ export function createUpdateCommand(deps: UpdateCommandDeps): Command {
 			{name: '--yenapi-only', description: 'Only yenapi itself; the modules are neither checked nor updated'},
 		],
 		notes: [
-			'Looks for updates now, updates the modules that have a newer version (as mod update does), then restarts yenapi.',
-			'When yenapi itself has new commits the app exits and the yenapi script pulls them, builds the image, recreates the container (background chats stop) and starts yenapi again. That needs yenapi started with ./yenapi or ./yenapi start; otherwise run ./yenapi update on the host.',
-			'--yenapi-only skips the modules: only yenapi itself is checked and, with new commits, updated.',
-			'After the app starts it looks for updates once a day by itself (YENA_UPDATE_CHECK=off turns that off).',
+			'Looks for updates now, updates the modules that have a newer version (as mod update does), then restarts the yenapi service so it loads them.',
+			'yenapi itself is updated on the server: ./yenapi update pulls the new commits, builds the image and recreates the container (background chats stop).',
+			'--yenapi-only skips the modules: only yenapi itself is checked.',
+			'After the service starts it looks for updates once a day by itself (YENA_UPDATE_CHECK=off turns that off).',
 		],
 		agent: 'confirm',
 		run: async (args, ctx) => {
@@ -60,22 +57,11 @@ export function createUpdateCommand(deps: UpdateCommandDeps): Command {
 			}
 			// The modules are on disk now; a fresh report keeps the start notice from offering them again.
 			if (!yenapiOnly) await writeReport(deps.stateDir, {...r, modules: []}).catch(() => {});
-			const {updateYenapi, reload} = ctx.headless ? {} : deps.restarts();
-			if (r.yenapi) {
-				if (updateYenapi) {
-					ctx.print('Updating yenapi: the app exits, the yenapi script pulls the new commits, builds the image, recreates the container and starts yenapi again.');
-					updateYenapi();
-					return ctx.exit();
-				}
-				ctx.print('To update yenapi itself: exit, then run ./yenapi update on the host.');
-				return;
-			}
-			if (reload) {
-				ctx.print('Restarting yenapi to load the new modules…');
-				reload();
-				return ctx.exit();
-			}
-			ctx.print('Restart yenapi (reload, or exit and ./yenapi) to use the new modules.');
+			if (r.yenapi) ctx.print('To update yenapi itself, run ./yenapi update on the server.');
+			if (r.modules.length === 0) return;
+			if (!deps.restartService) return ctx.print('Restart the yenapi service (./yenapi restart) to use the new modules.');
+			ctx.print('Restarting the yenapi service to load the new modules…');
+			await deps.restartService();
 		},
 	};
 }

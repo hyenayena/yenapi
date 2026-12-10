@@ -62,13 +62,6 @@ test('dev mode runs the line in the dev root (its home, cwd and modules), not th
 	assert.ok(!existsSync(path.join(s.data, 'host', 'dev-failure.json')), 'a successful dev start clears the old failure');
 });
 
-test('the UI start is ready once core main returns, and the run ends with the child', async () => {
-	const s = await setup({entry: `export default () => { console.log('dev ui ' + process.env.YENA_DEV_CHILD); };`});
-	const r = run(s, []);
-	assert.equal(r.status, 0, r.stderr);
-	assert.equal(r.stdout, 'dev ui 1\n');
-});
-
 test('an error before ready falls back to the image with a warning and a record', async () => {
 	const s = await setup({});
 	const r = run(s, ['--run', '--', 'x']);
@@ -103,38 +96,6 @@ test('a crash after ready is a crash: no fallback, the child status is kept', as
 	assert.equal(r.stdout, '');
 	assert.equal(r.stderr, 'Error: late boom\n');
 	assert.ok(!existsSync(path.join(s.data, 'host', 'dev-failure.json')));
-});
-
-const RELOAD_ENTRY = `export default (yena) => { console.log(typeof yena.reload + ' ' + process.env.YENA_RELAUNCH); yena.reload?.(); };`;
-
-test('reload under the relauncher: the dev child ends with status 75 and no failure record', async () => {
-	const s = await setup({entry: RELOAD_ENTRY});
-	const r = run(s, [], {YENA_RELAUNCH: '1'});
-	assert.equal(r.status, 75, r.stderr);
-	assert.equal(r.stdout, 'function undefined\n');
-	assert.ok(!existsSync(path.join(s.data, 'host', 'dev-failure.json')));
-});
-
-test('without the relauncher flag there is no reload', async () => {
-	const s = await setup({entry: RELOAD_ENTRY});
-	const r = run(s, []);
-	assert.equal(r.status, 0, r.stderr);
-	assert.equal(r.stdout, 'undefined undefined\n');
-});
-
-test('the image entry reloads under the relauncher too', async () => {
-	const s = await setup({});
-	await core(path.join(s.home, 'modules', 'core'), {headless: IMAGE_HEADLESS, entry: RELOAD_ENTRY});
-	const r = run(s, [], {YENA_RELAUNCH: '1', YENA_STABLE: '1'});
-	assert.equal(r.status, 75, r.stderr);
-	assert.equal(r.stdout, 'function undefined\n');
-});
-
-test('a headless run never gets reload', async () => {
-	const s = await setup({headless: `export default async (yena) => { console.log(typeof yena.reload); };`});
-	const r = run(s, ['--run', '--', 'x'], {YENA_RELAUNCH: '1'});
-	assert.equal(r.status, 0, r.stderr);
-	assert.equal(r.stdout, 'undefined\n');
 });
 
 test('a signal to the launcher before ready stops the run: no fallback, no record', async () => {
@@ -178,37 +139,10 @@ test('YENA_STABLE starts the image whatever the mode says', async () => {
 	assert.equal(r.stdout, 'image ran x\n');
 });
 
-test('after a fallback the image core gets the alert and plugins can read the record', async () => {
-	const s = await setup({entry: `export default () => { throw new Error('dev core broke'); };`});
-	await core(path.join(s.home, 'modules', 'core'), {
-		headless: IMAGE_HEADLESS,
-		entry: `export default yena => { console.log('alerts ' + JSON.stringify(yena.alerts)); };`,
-	});
-	const probe = path.join(s.home, 'modules', 'probe');
-	await mkdir(probe, {recursive: true});
-	await writeFile(path.join(probe, 'yena.json'), JSON.stringify({name: 'probe', version: '1.0.0', runtime: 'node', entry: 'index.mjs'}));
-	await writeFile(path.join(probe, 'index.mjs'), `export default async host => { const f = await host.devFailure(); console.log('record ' + f.message + ' ' + ('pid' in f)); return []; };`);
-	const r = run(s, []);
-	assert.equal(r.status, 0, r.stderr);
-	const lines = r.stdout.trim().split('\n');
-	assert.equal(lines[0], 'record dev core broke false');
-	const alerts = JSON.parse(lines[1]!.slice('alerts '.length)) as {text: string; detail: string}[];
-	assert.deepEqual(alerts, [{text: `Dev mode: ${s.devRoot} failed to start, running the image. Run fix to repair it.`, detail: 'dev core broke'}]);
-});
-
-for (const value of ['true', '', '0']) {
-	test(`YENA_RELAUNCH=${JSON.stringify(value)} gives no reload and the key is gone`, async () => {
-		const s = await setup({entry: RELOAD_ENTRY});
-		const r = run(s, [], {YENA_RELAUNCH: value});
-		assert.equal(r.status, 0, r.stderr);
-		assert.equal(r.stdout, 'undefined undefined\n');
-	});
-}
-
-test('a process the app starts after startup does not see the relaunch flag', async () => {
-	const s = await setup({entry: `import {spawnSync} from 'node:child_process';
-export default (yena) => { console.log(typeof yena.reload + ' ' + spawnSync(process.execPath, ['-e', 'console.log(String(process.env.YENA_RELAUNCH))'], {encoding: 'utf8'}).stdout.trim()); };`});
-	const r = run(s, [], {YENA_RELAUNCH: '1'});
-	assert.equal(r.status, 0, r.stderr);
-	assert.equal(r.stdout, 'function undefined\n');
+test('without --serve, --run or --catalog it refuses with status 2: yenapi has no window', async () => {
+	const s = await setup({headless: DEV_HEADLESS, entry: `export default () => { console.log('window'); };`});
+	const r = run(s, [], {YENA_STABLE: '1'});
+	assert.equal(r.status, 2);
+	assert.equal(r.stdout, '');
+	assert.match(r.stderr, /^Error: yenapi has no window: it runs as the service \(--serve\) or runs one console line/);
 });

@@ -10,7 +10,7 @@ cd -- "$dir"
 # the script itself uses, so they work from the file too. A variable already set in the environment wins, as in
 # compose. Never sourced: KEY=VALUE lines taken literally (surrounding quotes dropped, " #" starts a comment in an
 # unquoted value), and only the names below, so the file cannot change the script's own variables.
-ENV_FILE_NAMES=' YENA_UID YENA_GID YENA_WORKPLACE YENA_WEB_PORT YENA_WEB_BIND YENA_WEB_URL YENA_WEB_PROXY YENA_WEB_PROXY_FROM YENA_UPDATE_CHECK YENA_SERVE YENA_LOG_LEVEL YENA_LOG YENA_STABLE YENA_COLOR YENA_HINTS YENA_CLIPBOARD NO_COLOR COLORTERM '
+ENV_FILE_NAMES=' YENA_UID YENA_GID YENA_WORKPLACE YENA_WEB_PORT YENA_WEB_BIND YENA_WEB_URL YENA_WEB_PROXY YENA_WEB_PROXY_FROM YENA_UPDATE_CHECK YENA_LOG_LEVEL YENA_LOG YENA_STABLE YENA_COLOR YENA_HINTS NO_COLOR COLORTERM '
 load_env_file() {
 	[ -f .env ] || return 0
 	cr=$(printf '\r')
@@ -36,18 +36,17 @@ load_env_file
 : "${YENA_UID:=$(id -u)}" "${YENA_GID:=$(id -g)}"
 export YENA_UID YENA_GID
 
-TABLE='help|Show the list of commands
+TABLE='status|Show the container, the service and its address (the default)
+help|Show the list of commands
 up|Start the container and the yena service in it (web server, doers, scheduler)
 down|Stop and remove the container
-restart|Restart the container and its service (reload in a window restarts that window and the service)
+restart|Restart the container and its service
 build|Build the image
 rebuild|Recreate the container (no image build; run build first)
 update|Update yenapi: git pull, build the image, recreate the container (modules: mod update in the app)
 ps|Container status
 logs|Container logs: the output of the yena service
-kill|Stop every yena window and background chat in the container (the service starts again)
-yenapi|Open a yena window (dev, via tsx; the default; any number, sharing the service; reload starts it again)
-start|Open a yena window from the compiled dist/ (any number, sharing the service)
+kill|Stop every console run and background chat in the container (the service starts again)
 sh|Open a shell in the container
 install|Install dependencies (npm install)
 typecheck|Check host types
@@ -93,7 +92,7 @@ usage() {
 		on=$(printf '\033[36m')
 		off=$(printf '\033[0m')
 	fi
-	printf 'Usage: ./yenapi [command] [args]  (no command runs yena)\n\n'
+	printf 'Usage: ./yenapi [command] [args]  (no command shows the status)\n\n'
 	printf '%s\n' "$TABLE" | while IFS='|' read -r name desc; do
 		printf '  %s%-17s%s %s\n' "$on" "$name" "$off" "$desc"
 	done
@@ -116,18 +115,16 @@ usage() {
 	done <<'ENVS'
 YENA_LOG_LEVEL=<level>|Log level: error, warn, info, debug or off; overrides the setting (log level)
 YENA_LOG=off|Write no log; overrides the setting (log level)
-YENA_STABLE=1|Start the app from the image even in dev mode (mode dev)
+YENA_STABLE=1|Start the service from the image even in dev mode (mode dev)
 YENA_WORKPLACE=<dir>|Folder mounted as /workplace when the container is created (default: ..)
 YENA_UID, YENA_GID|The user and group everything in the container runs as (default: who runs ./yenapi; a change needs ./yenapi build and ./yenapi rebuild)
-YENA_CLIPBOARD=off|Do not copy text selected in the app to the host clipboard
-NO_COLOR|Set to any value to turn off colours in this script and in the app
-YENA_COLOR=<depth>|Colour depth of the app: truecolor, 256, 16 or none (default: detected)
+NO_COLOR|Set to any value to turn off colours in this script and in console output
+YENA_COLOR=<depth>|Colour depth of console output: truecolor, 256, 16 or none (default: detected)
 YENA_HINTS=off|Do not print the hint: lines this script writes to stderr
 YENA_WEB_URL=<url>|Public address of yena's pages and /doer, e.g. https://yena.example.com
 YENA_WEB_PROXY=<proxy>|cloudflare behind a Cloudflare Tunnel: trust its client address and HTTPS
 YENA_WEB_PROXY_FROM=<ips>|Only these IPs or IPv4 CIDRs are the proxy (else any private address)
-YENA_UPDATE_CHECK=off|Do not look for yena and module updates after the app starts
-YENA_SERVE=off|No background service: each window runs the web server, doers and scheduler itself
+YENA_UPDATE_CHECK=off|Do not look for yenapi and module updates after the service starts
 ENVS
 	printf '\nInside the container: npm run logs (last 200 log lines)\n'
 	# The completion script exports YENA_COMPLETION, so a child process can tell whether its shell loaded it.
@@ -307,9 +304,7 @@ suggest() {
 	alias=''
 	case $1 in
 		stop) alias=down ;;
-		status) alias=ps ;;
 		shell | bash) alias=sh ;;
-		run | dev) alias=yenapi ;;
 		log) alias=logs ;;
 	esac
 	printf '%s\n' "$TABLE" | cut -d'|' -f1 | YENA_IN=$1 YENA_ALIAS=$alias awk '
@@ -422,36 +417,7 @@ stop_tracked() {
 	docker exec yenapi sh -c "$TRACK_STOP" "$1" >/dev/null 2>&1 || true
 }
 
-# Text copied in the app (mouse selection) reaches the host clipboard even where the terminal ignores
-# OSC 52: the app writes it as a file into .yenapi/.clipboard (/data/.clipboard in the container) and this
-# script hands each file to the host's copy command and deletes it.
-CLIP_DIR=.yenapi/.clipboard
-
-clip_copier() {
-	if [ "${YENA_CLIPBOARD:-}" = off ]; then
-		return 0
-	elif command -v pbcopy >/dev/null 2>&1; then
-		echo pbcopy
-	elif [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
-		echo wl-copy
-	elif [ -n "${DISPLAY:-}" ] && command -v xclip >/dev/null 2>&1; then
-		echo 'xclip -selection clipboard'
-	fi
-}
-
-watch_clipboard() {
-	while :; do
-		for f in "$CLIP_DIR"/*.txt; do
-			[ -f "$f" ] || continue
-			$1 < "$f" >/dev/null 2>&1 || true
-			rm -f "$f"
-		done
-		sleep 0.3
-	done
-}
-
-# self_update: like the installer on an existing checkout (./yenapi update, and the app's update command through status
-# 76): never over local changes, only a fast-forward, then build and recreate the container. Returns its status.
+# self_update: like the installer on an existing checkout (./yenapi update): never over local changes, only a fast-forward, then build and recreate the container. Returns its status.
 self_update() {
 	changes=$(git status --porcelain --untracked-files=no) || {
 		printf '%s\n' "Could not read the git status of $dir." >&2
@@ -474,7 +440,7 @@ self_update() {
 		printf '%s\n' 'yenapi is up to date.'
 		return 0
 	fi
-	printf '%s\n' 'Building the image, then recreating the container (a running yena app stops).'
+	printf '%s\n' 'Building the image, then recreating the container (the service and background chats stop and start again).'
 	docker compose build || {
 		up_status=$?
 		hint "Build failed (exit $up_status); the old container keeps running. Fix it, then ./yenapi build and ./yenapi rebuild."
@@ -489,7 +455,7 @@ self_update() {
 	printf '%s\n' 'yenapi updated.'
 }
 
-# run_tracked [--clipboard|--console] <command...>: --console asks for a terminal only when stdout is one too.
+# run_tracked [--console] <command...>: --console asks for a terminal only when stdout is one too.
 run_tracked() {
 	tty=''
 	if [ -t 0 ] && { [ "${1-}" != --console ] || [ -t 1 ]; }; then
@@ -497,42 +463,11 @@ run_tracked() {
 	fi
 	[ "${1-}" = --console ] && shift
 	mark="/tmp/yenapi-exec/$$.$(date +%s)"
-	clip_env=''
-	clip_pid=''
-	copier=''
-	[ "${1-}" = --clipboard ] && shift && copier=$(clip_copier)
-	if [ -n "$copier" ] && mkdir -p "$CLIP_DIR" 2>/dev/null && chmod 700 "$CLIP_DIR"; then
-		rm -f "$CLIP_DIR"/*.txt
-		watch_clipboard "$copier" &
-		clip_pid=$!
-		clip_env='-e YENA_CLIPBOARD_DIR=/data/.clipboard'
-	fi
-	trap 'stop_tracked "$mark"; [ -z "$clip_pid" ] || kill "$clip_pid" 2>/dev/null || true' EXIT
+	trap 'stop_tracked "$mark"' EXIT
 	trap 'exit 129' HUP
 	trap 'exit 143' TERM
-	relaunch_env=''
-	if [ -n "${RELAUNCH:-}" ]; then
-		relaunch_env='-e YENA_RELAUNCH=1'
-		trap 'exit 130' INT
-	fi
-	# 75 is the app's reload status and 76 its update request (src/reload.ts); only they loop, so a crash never
-	# restarts the app. A failed update ends the loop with its status.
-	while :; do
-		status=0
-		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" $clip_env $relaunch_env -i $tty yenapi sh -c "$TRACK_RUN" "$mark" "$@" || status=$?
-		[ -n "${RELAUNCH:-}" ] || break
-		if [ "$status" -eq 76 ]; then
-			printf '%s\n' 'Updating yenapi...' >&2
-			self_update || {
-				status=$?
-				break
-			}
-			printf '%s\n' 'Starting yena again...' >&2
-			continue
-		fi
-		[ "$status" -eq 75 ] || break
-		printf '%s\n' 'Reloading yena...' >&2
-	done
+	status=0
+	docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -i $tty yenapi sh -c "$TRACK_RUN" "$mark" "$@" || status=$?
 	if [ "$status" -eq 2 ] && [ -n "${SUGGEST_FOR:-}" ]; then
 		likely=$(suggest "$SUGGEST_FOR" || true)
 		if [ -n "$likely" ]; then
@@ -542,16 +477,37 @@ run_tracked() {
 	finish "$status" '' "${FAIL_HINT:-}"
 }
 
-APP_FAIL='The app exited with status @S. Debug: YENA_LOG_LEVEL=debug ./yenapi; recent log: ./yenapi sh, then npm run logs.'
+# status: the container, whether the service answers in it, and the address the web server is reached at.
+SERVICE_UP='[ -S "/tmp/yena-serve-$(id -u)/serve.sock" ]'
+show_status() {
+	if ! docker ps -q --filter 'name=^yenapi$' | grep -q .; then
+		printf '%s\n' 'Container: not running (./yenapi up starts it)'
+		return 0
+	fi
+	printf '%s\n' 'Container: running'
+	if docker exec yenapi sh -c "$SERVICE_UP" >/dev/null 2>&1; then
+		printf '%s\n' 'Service: running (./yenapi logs follows it)'
+	else
+		printf '%s\n' 'Service: not running (./yenapi logs shows why)'
+	fi
+	port=${YENA_WEB_PORT:-80}
+	if [ -n "${YENA_WEB_URL:-}" ]; then
+		printf 'Address: %s\n' "$YENA_WEB_URL"
+	elif [ "$port" = 80 ]; then
+		printf '%s\n' 'Address: http://127.0.0.1'
+	else
+		printf 'Address: http://127.0.0.1:%s\n' "$port"
+	fi
+}
 
-cmd=${1:-yenapi}
+cmd=${1:-status}
 if [ $# -gt 0 ]; then
 	shift
 fi
 
 case $cmd in
-	help | -h | --help | up | down | restart | build | rebuild | update | ps | logs | kill | \
-	yenapi | start | sh | install | typecheck | test | compile | completion | __commands) ;;
+	status | help | -h | --help | up | down | restart | build | rebuild | update | ps | logs | kill | \
+	sh | install | typecheck | test | compile | completion | __commands) ;;
 	console)
 		if [ $# -eq 0 ]; then
 			printf '%s\n' 'Usage: ./yenapi console <words>  (runs the words as a yena console line, e.g. ./yenapi console help)' >&2
@@ -592,11 +548,12 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 case $cmd in
-	up) compose_hinted 'Container is up. Next: ./yenapi (app), ./yenapi sh, ./yenapi ps' '' up -d ;;
+	status) show_status ;;
+	up) compose_hinted 'Container is up. Next: ./yenapi status, ./yenapi logs, ./yenapi sh' '' up -d ;;
 	down) compose_hinted 'Container removed. Any app command starts it again (or ./yenapi up).' '' down ;;
 	restart) compose_hinted 'Restarted. ./yenapi logs follows its output.' '' restart ;;
 	build) compose_hinted 'Image built. Run ./yenapi rebuild to recreate the container from it.' '' build ;;
-	rebuild) compose_hinted 'Container recreated. Run ./yenapi to start the app.' '' up -d --force-recreate ;;
+	rebuild) compose_hinted 'Container recreated; the service starts with it (./yenapi logs follows it).' '' up -d --force-recreate ;;
 	update) self_update ;;
 
 	kill)
@@ -608,13 +565,11 @@ case $cmd in
 		;;
 	ps) exec docker compose ps ;;
 	logs) exec docker compose logs -f ;;
-	yenapi) FAIL_HINT=$APP_FAIL; RELAUNCH=1; ensure_up; run_tracked --clipboard npm run dev ;;
-	start) FAIL_HINT=$APP_FAIL; RELAUNCH=1; ensure_up; run_tracked --clipboard npm start ;;
 	sh) ensure_up; run_tracked sh ;;
 	install) EXEC_DIR=$WORKCOPY exec_hinted 'Dependencies installed in /workplace/yenapi. ./yenapi typecheck and ./yenapi test check the host.' '' npm install ;;
 	typecheck) EXEC_DIR=$WORKCOPY exec_hinted '' 'typecheck failed (exit @S).' npm run typecheck ;;
 	test) EXEC_DIR=$WORKCOPY exec_hinted '' 'test failed (exit @S).' npm test ;;
-	compile) EXEC_DIR=$WORKCOPY exec_hinted 'Compiled into /workplace/yenapi/dist (a build check; ./yenapi start runs the dist/ built into the image).' '' npm run build ;;
+	compile) EXEC_DIR=$WORKCOPY exec_hinted 'Compiled into /workplace/yenapi/dist (a build check; the service runs the dist/ built into the image).' '' npm run build ;;
 	console)
 		FAIL_HINT='console command failed (exit @S)'
 		ensure_up

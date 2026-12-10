@@ -14,7 +14,7 @@ async function makeHome(coreSource: string | null, plugin?: string) {
 	if (coreSource !== null) {
 		const dir = path.join(home, 'modules', 'core');
 		await mkdir(dir, {recursive: true});
-		await writeFile(path.join(dir, 'yena.json'), JSON.stringify({name: 'core', version: '1.0.0', runtime: 'node', entry: 'index.mjs'}));
+		await writeFile(path.join(dir, 'yena.json'), JSON.stringify({name: 'core', version: '1.0.0', runtime: 'node', entry: 'index.mjs', headless: 'index.mjs'}));
 		await writeFile(path.join(dir, 'index.mjs'), coreSource);
 		const rules = path.join(home, 'modules', 'rules');
 		await mkdir(rules, {recursive: true});
@@ -30,7 +30,7 @@ async function makeHome(coreSource: string | null, plugin?: string) {
 	return home;
 }
 
-function runCli(home: string, extra: Record<string, string | undefined> = {}, args: string[] = []) {
+function runCli(home: string, extra: Record<string, string | undefined> = {}, args: string[] = ['--run', '--', 'x']) {
 	const env: NodeJS.ProcessEnv = {...process.env, YENA_HOME: home, YENA_DATA: path.join(home, 'data')};
 	delete env.YENA_LOG_LEVEL;
 	for (const [key, value] of Object.entries(extra)) {
@@ -60,7 +60,7 @@ test('success: output identical with logging on and off, log has lifecycle recor
 	assert.deepEqual(a, b);
 	assert.equal(a.stderr, 'Warning: plugin "bad" skipped: plugin boom\n');
 	const msgs = (await records(on)).map(r => r.msg);
-	for (const m of ['start', 'modules discovered', 'plugin skipped', 'core loaded', 'core ran']) assert.ok(msgs.includes(m), m);
+	for (const m of ['start', 'modules discovered', 'plugin skipped', 'core ran', 'headless run']) assert.ok(msgs.includes(m), m);
 	await assert.rejects(readFile(path.join(off, 'data', 'host', 'logs', 'yena.log')));
 	await assert.rejects(readFile(path.join(on, 'logs', 'yena.log')));
 });
@@ -119,7 +119,7 @@ async function setWritable(dir: string, writable: boolean) {
 
 const HEADLESS = `export default async (yena, req) => { yena.log.info('line ran'); console.log('ran ' + req.args.join(' ')); };`;
 
-test('with YENA_DATA nothing is written under the code root: the UI start and a console line', async () => {
+test('with YENA_DATA nothing is written under the code root: a console line', async () => {
 	const home = await makeHome(OK_CORE);
 	const core = path.join(home, 'modules', 'core');
 	await writeFile(path.join(core, 'yena.json'), JSON.stringify({name: 'core', version: '1.0.0', runtime: 'node', entry: 'index.mjs', headless: 'headless.mjs'}));
@@ -128,8 +128,6 @@ test('with YENA_DATA nothing is written under the code root: the UI start and a 
 	const before = await snapshot(home);
 	await setWritable(home, false);
 	try {
-		const ui = runCli(home, {YENA_DATA: data});
-		assert.equal(ui.status, 0, ui.stderr);
 		const line = runCli(home, {YENA_DATA: data}, ['--run', '--', 'mod', 'list']);
 		assert.equal(line.status, 0, line.stderr);
 		assert.equal(line.stdout, 'ran mod list\n');
@@ -138,7 +136,7 @@ test('with YENA_DATA nothing is written under the code root: the UI start and a 
 	}
 	assert.deepEqual(await snapshot(home), before);
 	const msgs = (await records(home, path.join(data, 'host', 'logs'))).map(r => r.msg);
-	for (const m of ['core ran', 'line ran']) assert.ok(msgs.includes(m), m);
+	assert.ok(msgs.includes('line ran'));
 });
 
 test('without YENA_DATA the log stays in the root', async () => {
@@ -165,11 +163,10 @@ test('log.json sets the level; YENA_LOG_LEVEL overrides it', async () => {
 	assert.ok(!(await records(overridden)).some(x => x.msg === 'core debug'));
 });
 
-test('an interactive start without the rules module warns once and logs it', async () => {
+test('a console line without the rules module stays quiet (the service warns in its log)', async () => {
 	const home = await makeHome('export default () => {};');
 	await import('node:fs/promises').then(fs => fs.rm(path.join(home, 'modules', 'rules'), {recursive: true}));
 	const r = runCli(home);
 	assert.equal(r.status, 0, r.stderr);
-	assert.equal(r.stderr, 'Warning: the rules module is not loaded, so the modules that need it are off and no module data can be exported; run: mod install rules\n');
-	assert.ok((await records(home)).some(l => l.msg === 'rules module not loaded' && l.level === 'warn'));
+	assert.equal(r.stderr, '');
 });

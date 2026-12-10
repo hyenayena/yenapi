@@ -58,8 +58,7 @@ services:
       - /tmp:mode=1777,exec
       # The user's home: npm cache, Claude CLI cache, cargo; nothing there has to survive a restart.
       - /home/yenapi:mode=0700,uid=${YENA_UID:-0},gid=${YENA_GID:-0}
-    # The yena service (bin/serve): the web server, the doers and the scheduler, shared by every ./yenapi window.
-    # YENA_SERVE=off in .env: the container only waits, and each ./yenapi window runs everything itself.
+    # The yenapi service (bin/serve): the web server, the doers and the scheduler.
     command: ["sh", "/app/bin/serve"]
     init: true
     # Up again after a crash of the container or a restart of the machine (not after ./yenapi down).
@@ -73,7 +72,6 @@ services:
       - TERM=xterm-256color
       - HOME=/home/yenapi
       - YENA_DATA=/data
-      - YENA_SERVE
       - YENA_WEB_PORT=${YENA_WEB_PORT:-80}
       # cloudflare behind a Cloudflare Tunnel: the client address and HTTPS come from its headers (web README).
       - YENA_WEB_PROXY

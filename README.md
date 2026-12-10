@@ -30,7 +30,7 @@ Each answer can be preset, for an install without questions: `YENA_INSTALL_MODE=
 curl -fsSL https://raw.githubusercontent.com/hyenayena/yenapi/main/install.sh | YENA_WORKPLACE=/srv YENA_WEB_URL=https://yena.example.com YENA_WEB_PROXY=cloudflare YENA_PROXY_NETWORK=edge sh
 ```
 
-On Linux it also warns when memory and swap are too small to build the image (with the commands for a swap file), and checks that the chat's Bash sandbox (bubblewrap) starts in the container: Ubuntu's `docker-default` AppArmor profile blocks it, and the installer then offers to turn AppArmor off for the yenapi container only (seccomp, `no-new-privileges` and the dropped capabilities stay). The proxy's network and that choice go into `compose.override.yaml` (not in git; one that exists is never changed). Run it again to update, or `./yenapi update` in the checkout: it fast-forwards the checkout (not when it has local changes or has diverged) and rebuilds the image; a running yena stops. After the app starts it looks for updates of yena and its modules in the background (once a day; `YENA_UPDATE_CHECK=off` turns it off) and offers `update` in the app: it updates the modules that have a newer version and, when yena itself has new commits, exits so the `./yenapi` script pulls them, rebuilds and starts yena again.
+On Linux it also warns when memory and swap are too small to build the image (with the commands for a swap file), and checks that the chat's Bash sandbox (bubblewrap) starts in the container: Ubuntu's `docker-default` AppArmor profile blocks it, and the installer then offers to turn AppArmor off for the yenapi container only (seccomp, `no-new-privileges` and the dropped capabilities stay). The proxy's network and that choice go into `compose.override.yaml` (not in git; one that exists is never changed). Run it again to update, or `./yenapi update` in the checkout: it fast-forwards the checkout (not when it has local changes or has diverged) and rebuilds the image; the service and background chats stop and start again. After the service starts it looks for updates of yenapi and its modules in the background (once a day; `YENA_UPDATE_CHECK=off` turns it off). The console command `update` updates the modules that have a newer version and restarts the service; yenapi itself is updated only with `./yenapi update` on the server.
 
 Or by hand:
 
@@ -38,20 +38,21 @@ Or by hand:
 git clone https://github.com/hyenayena/yenapi.git
 cd yenapi
 ./yenapi build   # builds the image; the base modules in yenapi-modules.json are fetched over https
-./yenapi         # starts the app (and the container, when it is not running)
+./yenapi up      # starts the container and the service
+./yenapi         # shows the status
 ```
 
 The checkout folder must be named `yenapi`. Its parent folder is mounted as `/workplace` (your projects); set `YENA_WORKPLACE=<dir>` to mount another folder. App data (settings, chat history, encrypted credentials) lives in `./.yenapi`, outside the image.
 
-The container runs the yena service in the background (`bin/serve`, restarted by itself and by Docker after a reboot): the web server, the doers' connections and the scheduler live there, so they keep working with no window open. `./yenapi` (or `./yenapi start`) opens a window to talk to yena; any number of windows can be open at once, in several terminals or ssh sessions, and they share the service: `web`, `doer` and `scheduler` run in it whichever window typed them. `reload` in a window restarts that window and the service; `./yenapi logs` shows the service's output. `YENA_SERVE=off` in `.env` (then `./yenapi rebuild`) goes back to every window running everything itself.
+yenapi has no window of its own: the terminal UI is the yena app (its connection to yenapi is being built). The container runs the yenapi service (`bin/serve`, restarted by itself and by Docker after a reboot): the web server, the doers' connections, the scheduler and the chat live there. `./yenapi` (or `./yenapi status`) shows whether the container and the service run and the address; `./yenapi logs` shows the service's output; `./yenapi restart` restarts it.
 
-`./yenapi help` lists the script's commands. Any other word runs a console line of the app, e.g. `./yenapi mod list` (`./yenapi console help` for the app's own help).
+`./yenapi help` lists the script's commands. Any other word runs one console line on the server, e.g. `./yenapi mod list` (`./yenapi console help` for the console's own help).
 
 ## Signing in
 
 Pick one:
 
-- **API key (recommended):** export `ANTHROPIC_API_KEY` on the host before `./yenapi` starts the container, or store a key in the app: `mod install account`, then `account grant claude` and `claude auth add` (hidden input; the key is encrypted at rest).
+- **API key (recommended):** export `ANTHROPIC_API_KEY` on the host before `./yenapi` starts the container, or store a key from the console: `mod install account`, then `account grant claude` and `claude auth add` (hidden input; the key is encrypted at rest).
 - **Your own Claude subscription:** `claude auth login` runs Claude Code's own sign-in. yena does not store this login; Claude Code keeps it in its own config.
 
 `claude auth status` shows which account a new chat uses. Open the chat with `chat`.
@@ -70,7 +71,7 @@ Details: the `claude` module README, section "Policy caveat".
 ## Development
 
 - `./yenapi dev check [suite…]` typechecks and tests the host and the modules (`host` and module names; none = all).
-- In dev mode (`mode dev` in the app) yena starts from this checkout, so code changes apply after a restart (`reload` in the app does it); otherwise they reach the image with `./yenapi build` and `./yenapi rebuild`.
+- In dev mode (`./yenapi mode dev`) the service starts from this checkout, so code changes apply after a restart (`./yenapi restart`); otherwise they reach the image with `./yenapi build` and `./yenapi rebuild`.
 - Modules live in `modules/` (gitignored), one repository each under [github.com/hyenayena](https://github.com/hyenayena); `mod install|update|remove|list|fix|lock` manages them.
 
 ## License

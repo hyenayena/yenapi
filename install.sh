@@ -359,7 +359,7 @@ install_launcher() {
 
 summary() {
 	say ''
-	heading "yena $action in $target"
+	heading "yenapi $action in $target"
 	say "Projects folder (mounted as /workplace): $folder"
 	say ''
 	say 'Next:'
@@ -368,10 +368,10 @@ summary() {
 	else
 		cmd=$target/yenapi
 	fi
-	say "  $cmd                    start yena (a window; open as many as you like)"
-	say '  claude auth login       in yena: sign in with your Claude subscription,'
-	say '  claude auth add         or store an API key (see "Signing in" in the README)'
-	say '  import <file>.yna       in yena: bring settings and data from another install'
+	say "  $cmd                    the status: the container, the service and its address"
+	say "  $cmd logs               the service's output"
+	say '  The terminal UI is the yena app, which connects to yenapi (in progress): sign in to Claude and import'
+	say '  data from there (see "Signing in" in the README).'
 	if [ "$mode" = server ]; then
 		say ''
 		say 'On this server:'
@@ -391,8 +391,8 @@ summary() {
 			say "  Other containers on $proxy_net could forge the proxy headers: give yena and the proxy a network of"
 			say '  their own, or set YENA_WEB_PROXY_FROM=<the proxy'"'"'s IP> in .env (web README).'
 		fi
-		say '  web link                in yena: a sign-in link for its pages'
-		say '  doer install            in yena: the line that installs yenadoer on another machine'
+		say "  $cmd web link       a sign-in link for its pages"
+		say "  $cmd doer install   the line that installs yenadoer on another machine"
 	fi
 	say "  $cmd help               the script's commands"
 }

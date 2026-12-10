@@ -7,9 +7,9 @@
     "yenapi": "dist/cli.js"
   },
   "scripts": {
-    "dev": "tsx src/cli.ts",
+    "dev": "tsx src/cli.ts --serve",
     "build": "tsc",
-    "start": "node dist/cli.js",
+    "start": "node dist/cli.js --serve",
     "typecheck": "tsc --noEmit && tsc -p tests",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
     "typecheck:modules": "sh scripts/each-module.sh typecheck",
