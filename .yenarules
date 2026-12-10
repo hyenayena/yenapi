@@ -1,6 +1,6 @@
 # Rules for the assistant in this repository (format: /data/md/architecture/claude/rules-files.md). Only the user edits this file.
 [deny read]
-.yena/
+.yenapi/
 .hyena/
 .env*
 !.env.example
@@ -23,7 +23,7 @@ credentials.json
 **/.git/hooks/
 
 [ask write]
-/yena
+/yenapi
 **/.git/config
 /src/credentials.ts
 /src/pm/run.ts
