@@ -27,6 +27,8 @@ import {createLinkEndpoint} from './link/endpoint.js';
 import {createCatalogChannel} from './link/channels/catalog.js';
 import {createChatChannel} from './link/channels/chat.js';
 import {createRunChannel} from './link/channels/run.js';
+import {createTermChannel} from './link/channels/term.js';
+import {createTerminalCommand} from './link/terminal-command.js';
 import {LinkSessions, type ChannelHandler} from './link/session.js';
 import {Pairings} from './link/pairing.js';
 import {LinkStore} from './link/store.js';
@@ -170,9 +172,10 @@ const linkPairings = new Pairings();
 // Console lines from a paired ui run through core in the service (it hands over its runner there).
 let lineRunner: LineRunner | undefined;
 let uiCatalog: UiCatalogProvider | undefined;
-const runChannel = createRunChannel({session: device => linkSessions.get(device), runner: () => lineRunner, log: logger.child('link')});
+const termChannel = createTermChannel({session: device => linkSessions.get(device), log: logger.child('link')});
+const runChannel = createRunChannel({session: device => linkSessions.get(device), runner: () => lineRunner, log: logger.child('link'), terminal: termChannel.open});
 const chatChannel = createChatChannel({socketPath: () => path.join(serviceDir(), 'chat.sock'), session: device => linkSessions.get(device), log: logger.child('link')});
-const linkHandlers: Record<string, ChannelHandler> = {...runChannel.handlers, ...chatChannel.handlers, ...createCatalogChannel(() => uiCatalog)};
+const linkHandlers: Record<string, ChannelHandler> = {...runChannel.handlers, ...chatChannel.handlers, ...termChannel.handlers, ...createCatalogChannel(() => uiCatalog)};
 const linkSessions = new LinkSessions({
 	version: await hostVersion(),
 	log: logger.child('link'),
@@ -180,13 +183,16 @@ const linkSessions = new LinkSessions({
 	onFresh: session => {
 		runChannel.onFresh(session);
 		chatChannel.onFresh(session);
+		termChannel.onFresh(session);
 	},
 });
 const forgetDevice = (name: string): void => {
 	linkSessions.forget(name);
 	runChannel.forget(name);
 	chatChannel.forget(name);
+	termChannel.forget(name);
 };
+hostCommands.push(createTerminalCommand());
 hostCommands.push(createLinkCommand({store: linkStore, pairings: linkPairings, baseUrl: () => hostServer.baseUrl(), log: logger.child('link'), onForget: forgetDevice}));
 setHostLog(logger);
 installProcessHooks(logger);

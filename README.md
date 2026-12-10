@@ -64,6 +64,8 @@ The yena app on your machines reaches yenapi through `/ui` on the web server, en
 - `./yenapi pair [name]` prints a one-time code (10 minutes) for the app's `yena connect`; it carries this server's key and its address (`YENA_WEB_URL`). After pairing both sides show six words: they must match.
 - `./yenapi devices` lists the paired devices with their six words; `./yenapi forget <name>` unpairs one at once.
 
+From a paired app, `terminal` opens a shell on the server in the app (a pseudo-terminal through `python3`, which the image has).
+
 These are the console command `link`, which runs only in the service and never for an assistant. The server key and the device list are kept in `<YENA_DATA>/host/link` (private files); pending codes only in the service's memory.
 
 `./yenapi help` lists the script's commands. Any other word runs one console line on the server, e.g. `./yenapi mod list` (`./yenapi console help` for the console's own help).

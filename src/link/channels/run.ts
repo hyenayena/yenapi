@@ -1,4 +1,4 @@
-import type {LineRunner, Logger, StyledBlock} from '../../api.js';
+import type {LineRunner, Logger, StyledBlock, TerminalExit, TerminalSpec} from '../../api.js';
 import {ProtocolError, type ChannelHandler, type LinkSession, type Message} from '../session.js';
 
 export const MAX_RUNS = 16;
@@ -8,6 +8,8 @@ const CHUNK = 48 * 1024;
 const ERROR_CHARS = 2000;
 
 export type RunChannelDeps = {
+	/** Runs a program in a terminal the device's app shows (the term channel). */
+	terminal?: (device: string, spec: TerminalSpec, signal: AbortSignal) => Promise<TerminalExit>;
 	/** The device's current session: output goes there, also after a resume or a fresh session. */
 	session: (device: string) => LinkSession | undefined;
 	runner: () => LineRunner | undefined;
@@ -94,6 +96,7 @@ export function createRunChannel(deps: RunChannelDeps) {
 				}
 				flush();
 			},
+			...(deps.terminal && {terminal: (spec: TerminalSpec) => deps.terminal!(device, spec, run.controller.signal)}),
 			copyToClipboard(text: string): boolean {
 				if (Buffer.byteLength(text) > CHUNK) return false;
 				send(device, {t: 'clipboard', id, text});

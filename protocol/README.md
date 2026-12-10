@@ -61,9 +61,10 @@ Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: th
 - `{"t":"clipboard","id","text"}` (api → ui): the ui puts the text on the user's clipboard.
 
 ### term (programs that take over the terminal)
-- api → ui `{"t":"term","id","op":"open"}` when a run hands over the terminal (`claude code`, a sign-in); the ui puts its terminal in raw mode and answers `{"t":"term.size","id","cols","rows"}`, again on every resize.
-- ui → api `{"t":"term.in","id","b64"}` (`"nb":true`); api → ui `{"t":"term.out","id","b64"}`; api → ui `{"t":"term.exit","id","code"?,"signal"?}` gives the terminal back. `{"t":"term.lost","id"}` after a fresh session: the ui redraws by sending `term.size`.
-- The api runs the program in a PTY; at most one open terminal per session.
+- A command run from the ui asks for a terminal (`ctx.terminal`, e.g. the `terminal` command, a shell on the server); the api runs the program in a pseudo-terminal. One terminal per device at a time.
+- api → ui `{"t":"term","id","op":"open"}`; the ui puts its terminal in raw mode and answers `{"t":"term.size","id","cols","rows"}` (1..1000) within 10 s, again on every resize.
+- ui → api `{"t":"term.in","id","b64"}` (`"nb":true`, at most 64 KiB of bytes); api → ui `{"t":"term.out","id","b64"}` (at most 32 KiB of bytes each); ui → api `{"t":"term.close","id"}` ends the program (SIGHUP).
+- api → ui `{"t":"term.exit","id","code"?,"signal"?}` gives the terminal back. `{"t":"term.lost","id"}` after a fresh session: the ui redraws by sending `term.size`.
 
 ### chat
 - A tunnel to the chat host (`chat.sock` in the service; the chat module's `src/host/wire.ts` protocol, NDJSON frames). The api carries the frames unchanged; the chat host and the ui check them with the chat's own validators.

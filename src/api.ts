@@ -114,7 +114,12 @@ export type CommandContext = {
 	confirm?: (question: string) => Promise<boolean>;
 	/** 'ui': a paired yena app sent the line over the link; what only the server's own terminal may do refuses it. */
 	origin?: 'ui';
+	/** Set for a ui's run: runs a program in a terminal the yena app shows (a pseudo-terminal on the server). */
+	terminal?: (spec: TerminalSpec) => Promise<TerminalExit>;
 };
+
+export type TerminalSpec = {command: string; args?: readonly string[]; cwd?: string; env?: NodeJS.ProcessEnv};
+export type TerminalExit = {code?: number; signal?: string};
 
 export type SettingOption = {
 	value: string;
@@ -426,6 +431,7 @@ export type LineIo = {
 	printStyled(blocks: readonly StyledBlock[]): void;
 	signal: AbortSignal;
 	copyToClipboard?(text: string): boolean;
+	terminal?(spec: TerminalSpec): Promise<TerminalExit>;
 };
 
 /** Runs one console line for a paired ui in the service: any command, as if the user typed it in the console. */
