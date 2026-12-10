@@ -66,10 +66,13 @@ Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: th
 - The api runs the program in a PTY; at most one open terminal per session.
 
 ### chat
-- `{"t":"chat","frame":{…}}` both ways: a frame of the chat module's host protocol (`chat/host.md`), carried unchanged and checked by the chat's own validators.
+- A tunnel to the chat host (`chat.sock` in the service; the chat module's `src/host/wire.ts` protocol, NDJSON frames). The api carries the frames unchanged; the chat host and the ui check them with the chat's own validators.
+- ui → api `{"t":"chat.open"}` opens the tunnel (a second one replaces the first); the ui then sends the chat's own `hello`. `{"t":"chat.close"}` ends it.
+- Both ways `{"t":"chat","line","more"?:true}`: one frame without its newline, in pieces of at most 48 KiB, `more` on every piece but the last. A frame is at most 4 MiB.
+- api → ui `{"t":"chat.closed","reason"?}`: the chat host closed the connection, or a fresh link session ended the tunnel; the ui opens it again and gets the chat's snapshot.
 
 ### catalog
-- ui → api `{"t":"catalog","id"}`; api → ui `{"t":"catalog.list","id","commands":[…]}` (names, usage, descriptions, options: what help and completion need, never handlers).
+- ui → api `{"t":"catalog","id"}`; api → ui `{"t":"catalog.list","id","commands":[…],"more"?:true}`, in parts of at most 48 KiB, `more` on every part but the last. A command is core's catalogue entry as JSON: `name`, `description`, `usage`?, `agent`, `subs`, `args`, `options`, `notes`; never handlers. Dynamic completion (a command's own `complete`) is not carried yet.
 
 ### modules (ui bundles)
 - ui → api `{"t":"modules","id"}`; api → ui `{"t":"modules.list","id","modules":[{"name","version","ui":{"sha256","size"}?}]}` (only modules with a ui part carry `ui`).

@@ -417,7 +417,7 @@ export type HeadlessRequest = {
 	args: string[];
 	catalog?: boolean;
 	// The background service: core starts the service commands and answers the windows through listen.
-	serve?: {listen: (handler: ServiceHandler) => void; lines?: (runner: LineRunner) => void};
+	serve?: {listen: (handler: ServiceHandler) => void; lines?: (runner: LineRunner) => void; catalog?: (provider: UiCatalogProvider) => void};
 };
 
 /** Where one ui-run line's output goes, and how it is cancelled. */
@@ -430,5 +430,8 @@ export type LineIo = {
 
 /** Runs one console line for a paired ui in the service: any command, as if the user typed it in the console. */
 export type LineRunner = (line: string, io: LineIo) => Promise<void>;
+
+/** The command catalogue as plain JSON (core's own shape: names, usage, descriptions, arguments, options), for a ui's help and completion. */
+export type UiCatalogProvider = () => readonly object[];
 
 export type HeadlessMain = (yena: Yena, request: HeadlessRequest) => Promise<void>;

@@ -108,3 +108,17 @@ test('long text is split into pieces that fit one message, on code point boundar
 	assert.equal(parts.join(''), text);
 	assert.ok(parts.every(p => Buffer.byteLength(p) <= 48 * 1024));
 });
+
+test('the catalog comes in parts that fit a message, the last without more', async () => {
+	const {createCatalogChannel} = await import('../../src/link/channels/catalog.js');
+	const {s, sent} = fakeSession();
+	const commands = Array.from({length: 200}, (_, i) => ({name: `c${i}`, description: 'x'.repeat(1000)}));
+	createCatalogChannel(() => () => commands).catalog!({t: 'catalog', id: 'k'}, s);
+	assert.ok(sent.length > 1);
+	assert.ok(sent.slice(0, -1).every(m => m.more === true) && !('more' in (sent.at(-1) as object)));
+	assert.deepEqual(sent.flatMap(m => m.commands as object[]), commands);
+	const none = fakeSession();
+	createCatalogChannel(() => undefined).catalog!({t: 'catalog', id: 'k'}, none.s);
+	assert.deepEqual(none.sent, [{t: 'catalog.list', id: 'k', commands: []}]);
+	assert.throws(() => createCatalogChannel(() => undefined).catalog!({t: 'catalog', id: 'k', x: 1}, none.s), ProtocolError);
+});
