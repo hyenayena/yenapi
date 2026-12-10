@@ -180,6 +180,7 @@ const linkSessions = new LinkSessions({
 	version: await hostVersion(),
 	log: logger.child('link'),
 	handlerFor: t => (Object.hasOwn(linkHandlers, t) ? linkHandlers[t] : undefined),
+	onAttach: session => runChannel.onAttach(session),
 	stillPaired: auth => linkStore?.byKey(auth.transport.remoteStatic)?.name === auth.device,
 	onFresh: session => {
 		runChannel.onFresh(session);

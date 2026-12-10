@@ -116,6 +116,21 @@ export type CommandContext = {
 	origin?: 'ui';
 	/** Set for a ui's run: runs a program in a terminal the yena app shows (a pseudo-terminal on the server). */
 	terminal?: (spec: TerminalSpec) => Promise<TerminalExit>;
+	/** Set for a ui's run: questions the yena app asks the user while the command runs (no views over the link). */
+	dialog?: Dialog;
+};
+
+export type PromptKind = 'text' | 'secret' | 'typed' | 'choice';
+/** `typed`: the user types `expect` to confirm (e.g. reset); `choice`: one of `choices`; `secret` is never shown or kept. */
+export type PromptRequest = {kind: PromptKind; label: string; initial?: string; choices?: readonly string[]; expect?: string};
+
+export type Dialog = {
+	/** Yes or no. */
+	ask(question: string): Promise<boolean>;
+	/** The answer, or undefined when the user cancelled. */
+	prompt(req: PromptRequest): Promise<string | undefined>;
+	/** Opens the user's editor on `text` (a temporary file named after `name`); the edited text, or undefined when cancelled. */
+	edit(name: string, text: string): Promise<string | undefined>;
 };
 
 export type TerminalSpec = {command: string; args?: readonly string[]; cwd?: string; env?: NodeJS.ProcessEnv};
@@ -432,6 +447,7 @@ export type LineIo = {
 	signal: AbortSignal;
 	copyToClipboard?(text: string): boolean;
 	terminal?(spec: TerminalSpec): Promise<TerminalExit>;
+	dialog?: Dialog;
 };
 
 /** Runs one console line for a paired ui in the service: any command, as if the user typed it in the console. */

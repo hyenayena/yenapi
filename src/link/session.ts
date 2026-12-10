@@ -17,7 +17,8 @@ export const CLOSE_REPLACED = 4004;
 export const CLOSE_FORGOTTEN = 4005;
 
 export type Message = Record<string, unknown> & {t: string};
-export type ChannelHandler = (msg: Message, session: LinkSession) => void;
+/** `nb`: the message came unkept (a secret, terminal input): never logged, never sent again. */
+export type ChannelHandler = (msg: Message, session: LinkSession, meta?: {nb: boolean}) => void;
 export type UiInfo = {ui: string; platform: 'macos' | 'linux' | 'windows'; arch: 'aarch64' | 'x86_64'};
 
 type Kept = {seq: number; text: string; bytes: number; at: number};
@@ -169,7 +170,7 @@ export class LinkSession {
 		const handler = this.#deps.handlerFor(m.t);
 		if (!handler) throw new ProtocolError('unknown message type');
 		const {seq: _seq, nb: _nb, ...rest} = m;
-		handler(rest as Message, this);
+		handler(rest as Message, this, {nb: m.nb === true});
 	}
 
 	/** Takes over a connection whose hello was read; `resumeFrom` is the ui's acked when it resumes here. */
@@ -219,6 +220,8 @@ export type SessionsOptions = Omit<SessionDeps, 'now'> & {
 	now?: () => number;
 	/** Is the device still paired with this key? Checked after the hello, so a `forget` during a handshake holds. */
 	stillPaired?: (auth: Authenticated) => boolean;
+	/** A connection joined the device's session (fresh or resumed): unkept messages on the way may be lost. */
+	onAttach?: (session: LinkSession) => void;
 	/** A new session started (first connection, or a resume that could not go on): channels drop their state. */
 	onFresh?: (session: LinkSession, previous: LinkSession | undefined) => void;
 };
@@ -271,6 +274,7 @@ export class LinkSessions {
 		}
 		session.info = {ui: hello.ui, platform: hello.platform, arch: hello.arch};
 		session.attach({ws, auth}, resume ? (hello.acked ?? 0) : undefined);
+		this.#opts.onAttach?.(session);
 		this.#opts.log.info('link connected', {device: auth.device, mode: auth.mode, resumed: resume, ui: hello.ui, platform: hello.platform, ip: ws.remote});
 		return session;
 	}

@@ -1,4 +1,4 @@
-import type {LineRunner, Logger, StyledBlock, TerminalExit, TerminalSpec} from '../../api.js';
+import type {Dialog, LineRunner, Logger, PromptRequest, StyledBlock, TerminalExit, TerminalSpec} from '../../api.js';
 import {ProtocolError, type ChannelHandler, type LinkSession, type Message} from '../session.js';
 
 export const MAX_RUNS = 16;
@@ -6,6 +6,14 @@ const ID = /^[A-Za-z0-9-]{1,32}$/;
 // One message carries at most this much text or styled JSON; more goes in several.
 const CHUNK = 48 * 1024;
 const ERROR_CHARS = 2000;
+export const MAX_QUESTIONS = 4;
+const QUESTION_CHARS = 600;
+const LABEL_CHARS = 200;
+const VALUE_BYTES = 16 * 1024;
+export const EDIT_BYTES = 1024 * 1024;
+const MAX_CHOICES = 50;
+const FILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
+export const SECRET_LOST = 'The connection dropped while the secret was on its way; run the command again';
 
 export type RunChannelDeps = {
 	/** Runs a program in a terminal the device's app shows (the term channel). */
@@ -16,7 +24,29 @@ export type RunChannelDeps = {
 	log: Logger;
 };
 
-type Run = {controller: AbortController};
+type Question = {
+	q: string;
+	kind: 'ask' | 'prompt' | 'edit';
+	prompt?: PromptRequest;
+	/** Sent again to a fresh session (the app dropped what it showed). */
+	frames: Message[];
+	edited?: string;
+	resolve(value: unknown): void;
+	reject(err: Error): void;
+};
+type Run = {controller: AbortController; questions: Map<string, Question>; nextQ: number};
+
+const failed = (message: string): Error => Object.assign(new Error(message), {kind: 'failed'});
+
+function checkPrompt(req: PromptRequest): PromptRequest {
+	const {kind, label, initial, choices, expect} = req ?? ({} as PromptRequest);
+	if (!['text', 'secret', 'typed', 'choice'].includes(kind)) throw new Error('A prompt kind is text, secret, typed or choice');
+	if (typeof label !== 'string' || label.length > LABEL_CHARS) throw new Error(`A prompt label is at most ${LABEL_CHARS} characters`);
+	if (initial !== undefined && (typeof initial !== 'string' || Buffer.byteLength(initial) > VALUE_BYTES)) throw new Error('A prompt initial value is at most 16 KiB');
+	if (kind === 'choice' && (!Array.isArray(choices) || choices.length === 0 || choices.length > MAX_CHOICES || choices.some(c => typeof c !== 'string' || c.length > LABEL_CHARS))) throw new Error(`A choice prompt has 1 to ${MAX_CHOICES} choices`);
+	if (kind === 'typed' && (typeof expect !== 'string' || expect === '' || expect.length > 64)) throw new Error('A typed prompt names the text to type (1 to 64 characters)');
+	return {kind, label, ...(initial !== undefined && kind !== 'secret' && {initial}), ...(kind === 'choice' && {choices: [...(choices as string[])]}), ...(kind === 'typed' && {expect})};
+}
 
 const only = (m: Message, keys: readonly string[]): void => {
 	if (Object.keys(m).some(k => !keys.includes(k))) throw new ProtocolError(`unknown key in ${m.t}`);
@@ -68,8 +98,58 @@ export function createRunChannel(deps: RunChannelDeps) {
 			session.send({t: 'done', id, error: {message: 'The yenapi service is still starting; run it again in a moment', kind: 'failed'}});
 			return;
 		}
-		const run: Run = {controller: new AbortController()};
+		const run: Run = {controller: new AbortController(), questions: new Map(), nextQ: 0};
 		mine.set(id, run);
+		run.controller.signal.addEventListener('abort', () => {
+			for (const question of run.questions.values()) question.reject(failed('The command was cancelled'));
+			run.questions.clear();
+		});
+		const ask = <T>(kind: Question['kind'], frames: (q: string) => Message[], extra: Partial<Question> = {}): Promise<T> => {
+			if (run.controller.signal.aborted) return Promise.reject(failed('The command was cancelled'));
+			if (run.questions.size >= MAX_QUESTIONS) return Promise.reject(new Error(`At most ${MAX_QUESTIONS} questions wait at once`));
+			const q = `q${++run.nextQ}`;
+			return new Promise<T>((resolve, reject) => {
+				const question: Question = {
+					q,
+					kind,
+					frames: frames(q),
+					...extra,
+					resolve: v => {
+						run.questions.delete(q);
+						resolve(v as T);
+					},
+					reject: e => {
+						run.questions.delete(q);
+						reject(e);
+					},
+				};
+				run.questions.set(q, question);
+				for (const f of question.frames) send(device, f);
+			});
+		};
+		const dialog: Dialog = {
+			ask(question) {
+				if (typeof question !== 'string' || question.length > QUESTION_CHARS) return Promise.reject(new Error(`A question is at most ${QUESTION_CHARS} characters`));
+				return ask<boolean>('ask', q => [{t: 'ask', id, q, question}]);
+			},
+			prompt(req) {
+				let checked: PromptRequest;
+				try {
+					checked = checkPrompt(req);
+				} catch (err) {
+					return Promise.reject(err);
+				}
+				return ask<string | undefined>('prompt', q => [{t: 'prompt', id, q, ...checked}], {prompt: checked});
+			},
+			edit(name, text) {
+				if (typeof name !== 'string' || !FILE_NAME.test(name)) return Promise.reject(new Error('An edit file name is 1 to 64 characters: letters, digits, . _ -'));
+				if (typeof text !== 'string' || Buffer.byteLength(text) > EDIT_BYTES) return Promise.reject(new Error('An edited text is at most 1 MiB'));
+				return ask<string | undefined>('edit', q => {
+					const parts = chunks(text);
+					return parts.map((part, i) => ({t: 'edit', id, q, name, text: part, ...(i < parts.length - 1 && {more: true})}));
+				});
+			},
+		};
 		const io = {
 			signal: run.controller.signal,
 			print(text: string) {
@@ -97,6 +177,7 @@ export function createRunChannel(deps: RunChannelDeps) {
 				flush();
 			},
 			...(deps.terminal && {terminal: (spec: TerminalSpec) => deps.terminal!(device, spec, run.controller.signal)}),
+			dialog,
 			copyToClipboard(text: string): boolean {
 				if (Buffer.byteLength(text) > CHUNK) return false;
 				send(device, {t: 'clipboard', id, text});
@@ -125,12 +206,67 @@ export function createRunChannel(deps: RunChannelDeps) {
 		runs.get(session.device)?.get(m.id)?.controller.abort();
 	};
 
-	const handlers: Record<string, ChannelHandler> = {run: start, cancel};
+	/** The open question `q` of run `id`, if it is still waiting and of this kind. */
+	const waiting = (m: Message, session: LinkSession, kind: Question['kind']): Question | undefined => {
+		if (typeof m.id !== 'string' || !ID.test(m.id) || typeof m.q !== 'string' || !/^q\d{1,9}$/.test(m.q)) throw new ProtocolError(`bad ${m.t}`);
+		const question = runs.get(session.device)?.get(m.id)?.questions.get(m.q);
+		if (question && question.kind !== kind) throw new ProtocolError(`${m.t} to a question of another kind`);
+		return question;
+	};
+
+	const answer: ChannelHandler = (m, session) => {
+		only(m, ['t', 'id', 'q', 'yes']);
+		if (typeof m.yes !== 'boolean') throw new ProtocolError('bad answer');
+		waiting(m, session, 'ask')?.resolve(m.yes);
+	};
+
+	const reply: ChannelHandler = (m, session, meta) => {
+		only(m, ['t', 'id', 'q', 'value', 'cancel']);
+		if (m.cancel !== undefined && m.cancel !== true) throw new ProtocolError('bad reply');
+		if (m.value !== undefined && (typeof m.value !== 'string' || Buffer.byteLength(m.value) > VALUE_BYTES)) throw new ProtocolError('bad reply');
+		if ((m.value === undefined) === (m.cancel === undefined)) throw new ProtocolError('a reply has a value or cancel');
+		const question = waiting(m, session, 'prompt');
+		if (!question) return;
+		const p = question.prompt as PromptRequest;
+		if (p.kind === 'secret' && meta?.nb !== true) throw new ProtocolError('a secret reply must be nb');
+		if (m.cancel === true) return question.resolve(undefined);
+		const value = m.value as string;
+		if (p.kind === 'choice' && !p.choices?.includes(value)) throw new ProtocolError('a reply that is not one of the choices');
+		question.resolve(p.kind === 'typed' && value !== p.expect ? undefined : value);
+	};
+
+	const edited: ChannelHandler = (m, session) => {
+		only(m, ['t', 'id', 'q', 'text', 'cancel', 'more']);
+		if (m.cancel !== undefined && m.cancel !== true) throw new ProtocolError('bad edited');
+		if (m.more !== undefined && m.more !== true) throw new ProtocolError('bad edited');
+		if (m.text !== undefined && typeof m.text !== 'string') throw new ProtocolError('bad edited');
+		if ((m.text === undefined) === (m.cancel === undefined)) throw new ProtocolError('edited has a text or cancel');
+		const question = waiting(m, session, 'edit');
+		if (!question) return;
+		if (m.cancel === true) return question.resolve(undefined);
+		question.edited = (question.edited ?? '') + (m.text as string);
+		if (Buffer.byteLength(question.edited) > EDIT_BYTES) return question.reject(new Error('The edited text is over 1 MiB'));
+		if (m.more !== true) question.resolve(question.edited);
+	};
+
+	const handlers: Record<string, ChannelHandler> = {run: start, cancel, answer, reply, edited};
 	return {
 		handlers,
-		/** A fresh session: runs still going are announced as lost (their output goes on from here). */
+		/** A fresh session: runs still going are announced as lost (their output goes on from here); their open questions are asked again. */
 		onFresh(session: LinkSession): void {
-			for (const id of runs.get(session.device)?.keys() ?? []) session.send({t: 'run.lost', id});
+			for (const [id, run] of runs.get(session.device) ?? []) {
+				session.send({t: 'run.lost', id});
+				for (const question of run.questions.values()) {
+					question.edited = undefined;
+					for (const f of question.frames) session.send(f);
+				}
+			}
+		},
+		/** A connection joined: a secret reply on the way over the old one may be lost, so its prompt ends the run. */
+		onAttach(session: LinkSession): void {
+			for (const run of runs.get(session.device)?.values() ?? []) {
+				for (const question of [...run.questions.values()]) if (question.prompt?.kind === 'secret') question.reject(failed(SECRET_LOST));
+			}
 		},
 		/** The device was forgotten: its runs are cancelled. */
 		forget(device: string): void {

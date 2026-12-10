@@ -122,3 +122,99 @@ test('the catalog comes in parts that fit a message, the last without more', asy
 	assert.deepEqual(none.sent, [{t: 'catalog.list', id: 'k', commands: []}]);
 	assert.throws(() => createCatalogChannel(() => undefined).catalog!({t: 'catalog', id: 'k', x: 1}, none.s), ProtocolError);
 });
+
+/** Starts one run whose command calls `body` with the dialog, and returns what it resolves to. */
+function dialogRun(body: (d: import('../../src/api.js').Dialog) => Promise<unknown>) {
+	const result: {value?: unknown; error?: unknown; done: boolean} = {done: false};
+	const t = setup(async (_line, io) => {
+		try {
+			result.value = await body(io.dialog!);
+		} catch (err) {
+			result.error = err;
+			throw err;
+		} finally {
+			result.done = true;
+		}
+	});
+	t.ch.handlers.run!({t: 'run', id: 'r', line: 'x'}, t.s);
+	return {...t, result};
+}
+
+test('ask: the app gets the question and its yes or no comes back to the command', async () => {
+	const r = dialogRun(d => d.ask('Delete it?'));
+	await tick();
+	assert.deepEqual(r.sent[0], {t: 'ask', id: 'r', q: 'q1', question: 'Delete it?'});
+	assert.throws(() => r.ch.handlers.answer!({t: 'answer', id: 'r', q: 'q1', yes: 'yes'}, r.s), ProtocolError);
+	assert.throws(() => r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q1', value: 'x'}, r.s), /another kind/);
+	r.ch.handlers.answer!({t: 'answer', id: 'r', q: 'q1', yes: true}, r.s);
+	await tick();
+	assert.equal(r.result.value, true);
+	r.ch.handlers.answer!({t: 'answer', id: 'r', q: 'q1', yes: false}, r.s);
+});
+
+test('prompt: text, a typed confirmation, a choice; cancel gives undefined', async () => {
+	const r = dialogRun(async d => [
+		await d.prompt({kind: 'text', label: 'Name', initial: 'a'}),
+		await d.prompt({kind: 'typed', label: 'Type reset', expect: 'reset'}),
+		await d.prompt({kind: 'choice', label: 'Pick', choices: ['x', 'y']}),
+		await d.prompt({kind: 'text', label: 'Again'}),
+	]);
+	await tick();
+	assert.deepEqual(r.sent[0], {t: 'prompt', id: 'r', q: 'q1', kind: 'text', label: 'Name', initial: 'a'});
+	r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q1', value: 'bob'}, r.s);
+	await tick();
+	r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q2', value: 'nope'}, r.s);
+	await tick();
+	assert.throws(() => r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q3', value: 'z'}, r.s), /not one of the choices/);
+	r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q3', value: 'y'}, r.s);
+	await tick();
+	assert.throws(() => r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q4'}, r.s), /value or cancel/);
+	r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q4', cancel: true}, r.s);
+	await tick();
+	assert.deepEqual(r.result.value, ['bob', undefined, 'y', undefined]);
+});
+
+test('a secret prompt carries no initial value, takes only an unkept reply, and ends the run when the app reconnects', async () => {
+	const r = dialogRun(d => d.prompt({kind: 'secret', label: 'Token', initial: 'leak'}));
+	await tick();
+	assert.deepEqual(r.sent[0], {t: 'prompt', id: 'r', q: 'q1', kind: 'secret', label: 'Token'});
+	assert.throws(() => r.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q1', value: 's3cret'}, r.s, {nb: false}), /must be nb/);
+	r.ch.onAttach(r.s);
+	await tick();
+	assert.equal((r.result.error as Error).message, 'The connection dropped while the secret was on its way; run the command again');
+	assert.deepEqual(r.sent.at(-1), {t: 'done', id: 'r', error: {message: 'The connection dropped while the secret was on its way; run the command again', kind: 'failed'}});
+	const ok = dialogRun(d => d.prompt({kind: 'secret', label: 'Token'}));
+	await tick();
+	ok.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q1', value: 's3cret'}, ok.s, {nb: true});
+	await tick();
+	assert.equal(ok.result.value, 's3cret');
+});
+
+test('edit: the text goes in pieces, the edited text comes back whole; at most 1 MiB', async () => {
+	const text = 'line\n'.repeat(30_000);
+	const r = dialogRun(d => d.edit('notes.md', text));
+	await tick();
+	const parts = r.sent.filter(m => m.t === 'edit');
+	assert.ok(parts.length > 1);
+	assert.equal(parts.map(m => m.text).join(''), text);
+	assert.equal(parts[0]?.name, 'notes.md');
+	r.ch.handlers.edited!({t: 'edited', id: 'r', q: 'q1', text: 'new ', more: true}, r.s);
+	r.ch.handlers.edited!({t: 'edited', id: 'r', q: 'q1', text: 'text'}, r.s);
+	await tick();
+	assert.equal(r.result.value, 'new text');
+	const bad = dialogRun(d => d.edit('../x', 'a'));
+	await tick();
+	assert.match(String((bad.result.error as Error).message), /file name/);
+});
+
+test('cancelling the run ends its open question; a fresh session asks again', async () => {
+	const r = dialogRun(d => d.ask('Sure?'));
+	await tick();
+	const next = fakeSession();
+	r.swap(next.s);
+	r.ch.onFresh(next.s);
+	assert.deepEqual(next.sent, [{t: 'run.lost', id: 'r'}, {t: 'ask', id: 'r', q: 'q1', question: 'Sure?'}]);
+	r.ch.handlers.cancel!({t: 'cancel', id: 'r'}, r.s);
+	await tick();
+	assert.match(String((r.result.error as Error).message), /cancelled/);
+});

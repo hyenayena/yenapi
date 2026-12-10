@@ -57,7 +57,10 @@ Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: th
 - api → ui: `{"t":"print","id","text"}`, `{"t":"styled","id","blocks":[…]}` (core's styled blocks), `{"t":"done","id","error"?:{"message","kind"?}}`, `{"t":"run.lost","id"}`.
 - Questions (api → ui, the run waits): `{"t":"ask","id","q","question"}` (yes or no) and `{"t":"prompt","id","q","kind":"text|secret|typed|choice","label","initial"?,"choices"?:[…],"expect"?}` (`typed`: the user types `expect` to confirm, e.g. `reset`).
 - Answers (ui → api): `{"t":"answer","id","q","yes":bool}`, `{"t":"reply","id","q","value"?,"cancel"?:true}`; a `reply` to a `secret` prompt is `"nb":true`.
-- `{"t":"edit","id","q","name","text"}` (api → ui): the ui opens the user's editor on that text (a temporary file, mode 0600, removed afterwards) and answers `{"t":"edited","id","q","text"?,"cancel"?:true}`. Text at most 1 MiB, sent in `data` chunks when larger than one message.
+- `{"t":"edit","id","q","name","text","more"?:true}` (api → ui): the ui opens the user's editor on that text (a temporary file named `name`, mode 0600, removed afterwards) and answers `{"t":"edited","id","q","text"?,"more"?:true,"cancel"?:true}`. Text at most 1 MiB in pieces of at most 48 KiB; `more` says another piece follows.
+- At most 4 questions wait per run; a `prompt` label is at most 200 characters, a `choice` has at most 50 choices, a reply at most 16 KiB; a `secret` prompt never carries `initial`. A `typed` reply that is not `expect` counts as cancel; a `choice` reply outside `choices` is a protocol error.
+- A fresh session asks the run's open questions again (after `run.lost`). When the ui reconnects while a `secret` prompt waits, that run ends (`failed`, run it again): the reply may have been lost on the way, and secrets are never resent.
+- A command in the ui sees these as `ctx.dialog` (`ask`, `prompt`, `edit`); `account secret`, `account vault reset`, `claude auth add` and `rules edit` use it.
 - `{"t":"clipboard","id","text"}` (api → ui): the ui puts the text on the user's clipboard.
 
 ### term (programs that take over the terminal)
