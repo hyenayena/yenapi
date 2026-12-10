@@ -22,6 +22,8 @@ import {resolveInside} from './pm/paths.js';
 import {loadPlugins} from './pm/plugins.js';
 import {loadableModules} from './pm/versions.js';
 import {connectService, restartingServiceAfterChange, startServiceServer, type ServiceConnection} from './service.js';
+import {readServerConfig} from './server/config.js';
+import {createHostServer} from './server/server.js';
 import {createUpdateCommand} from './update-command.js';
 import {startUpdateCheck} from './updates.js';
 
@@ -151,6 +153,8 @@ const hostCommands = [
 	await createModeCommand({stateDir, codeRoot: root, writable: logOptions.writable, extraSettings: () => [logLevelSetting(logOptions)]}),
 	createLogCommand(logOptions),
 ];
+// The web server every module endpoint and the ui link share; it listens only in the service.
+const hostServer = createHostServer({config: readServerConfig(process.env), log: logger.child('server')});
 setHostLog(logger);
 installProcessHooks(logger);
 
@@ -228,6 +232,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		devFailure: () => publicDevFailure(stateDir),
 		credentials,
 		rules: rulesAccess(build),
+		server: hostServer,
 	});
 	if (!rulesSlot.current() && serveMode) {
 		logger.warn('rules module not loaded');
@@ -275,11 +280,15 @@ async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0],
 	};
 	restartSelf = restart;
 	await startServiceServer({handler, log, restart});
+	hostServer.start();
+	const serverState = hostServer.status();
+	if (serverState.state === 'failed') console.error(`Warning: the web server is off: ${terminalText(serverState.error ?? 'unknown error', 300)}`);
 	logger.info('service started', {modules: yena.commands.length});
 	console.error('yena service running');
 	await markReady();
 	const stop = () => {
 		log.info('service stopping');
+		hostServer.stop();
 		process.exit(0);
 	};
 	process.once('SIGTERM', stop);

@@ -313,3 +313,15 @@ test('a second registration from the rules module is ignored and logged', async 
 	assert.equal(slot.current(), first);
 	assert.deepEqual(recs.find(r => r.msg === 'rules provider ignored')?.fields, {module: 'rules'});
 });
+
+test('a plugin gets the host server as its own module view', async () => {
+	const {createHostServer} = await import('../../src/server/server.js');
+	const {readServerConfig} = await import('../../src/server/config.js');
+	const noop: Logger = {error() {}, warn() {}, info() {}, debug() {}, addRedactor() {}, child: () => noop};
+	const server = createHostServer({config: readServerConfig({}), log: noop});
+	const probe = `export default host => { host.server.registerUpgrade('/a', () => {}); let refused = ''; try { host.server.registerUpgrade('/b', () => {}); } catch (e) { refused = e.message; } return [{name: 'a-cmd', description: refused, run() {}}]; };`;
+	const {base, modules} = await setup([{name: 'a', source: probe}]);
+	const {commands} = await load(modules, base, {server});
+	assert.deepEqual(server.upgradePaths(), ['/a']);
+	assert.match(commands[0]?.description ?? '', /Invalid upgrade path for a/);
+});

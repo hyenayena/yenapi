@@ -13,6 +13,7 @@ import type {
 	RulesProvider,
 } from '../api.js';
 import type {CredentialBroker} from '../credentials.js';
+import type {HostServer} from '../server/server.js';
 import {noopLogger} from '../log/index.js';
 import {RULES_MODULE, type RulesSlot} from '../rules-provider.js';
 import {registerGitSsh} from './git-ssh.js';
@@ -30,6 +31,7 @@ export type LoadPluginsOptions = {
 	devFailure?: () => Promise<DevFailure | undefined>;
 	credentials?: CredentialBroker;
 	rules?: {slot: RulesSlot; layout: () => Promise<RulesLayout>};
+	server?: HostServer;
 	importer?: (url: string) => Promise<unknown>;
 	timeoutMs?: number;
 };
@@ -102,6 +104,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<Command[]> 
 							return {layout: rules.layout};
 						},
 					}),
+				...(opts.server && {server: opts.server.forModule(manifest.name)}),
 			};
 			const commands = validate(await withTimeout(Promise.resolve().then(() => plugin(host)), timeoutMs));
 			for (const c of commands) {

@@ -1,3 +1,6 @@
+import type {IncomingMessage, ServerResponse} from 'node:http';
+import type {Duplex} from 'node:stream';
+
 export type UiElement = object;
 
 export type FocusDirection = 'left' | 'right';
@@ -378,6 +381,30 @@ export type PluginHost = {
 	credentials?: Credentials;
 	registerCredentialProvider?: (provider: CredentialProvider) => void;
 	registerRulesProvider?: (provider: RulesProvider) => RulesHostAccess;
+	/** The host's web server (it listens only in the service). */
+	server?: ModuleServer;
+};
+
+export type ServerState = 'stopped' | 'starting' | 'running' | 'busy' | 'failed';
+export type ServerStatus = {state: ServerState; port?: number; baseUrl?: string; error?: string; since?: number};
+/** What the server knows of a request: enough to find the client's address. */
+export type ServerRequestInfo = {headers: Readonly<Record<string, string | string[] | undefined>>; socket: {remoteAddress?: string}};
+export type UpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+
+/** The host's web server as one module sees it. */
+export type ModuleServer = {
+	/** A WebSocket endpoint at an exact path, /<module> or /<module>/<segment…>; it authenticates its clients itself. */
+	registerUpgrade(path: string, handle: UpgradeHandler): () => void;
+	/** Serves the plain HTTP requests (module pages); one module at a time. Without one every request gets 404. */
+	handleRequests(handle: RequestHandler): () => void;
+	status(): ServerStatus;
+	/** YENA_WEB_URL when set, else this machine's loopback address. */
+	baseUrl(): string;
+	/** The client's address: the proxy's when the request came through the configured proxy, else the socket's peer. */
+	clientAddress(req: ServerRequestInfo): string;
+	/** The client reached the server over HTTPS, as the configured proxy says. */
+	viaHttps(req: ServerRequestInfo): boolean;
 };
 
 export type ModulePlugin = (host: PluginHost) => Command[] | Promise<Command[]>;
