@@ -41,3 +41,16 @@ test('a flood from many IPs fills the shared slots but not those of an IP where 
 	assert.equal(g.admit('8.8.8.8'), false, 'the shared slots are full');
 	assert.ok(g.admit('9.9.9.9'), 'the known IP still gets in');
 });
+
+test('IPv6 clients are counted by their /64; IPv4 by the address', async () => {
+	const {rateKey} = await import('../../src/link/ws/rate.js');
+	assert.equal(rateKey('2001:db8:1:2:aaaa::1'), '2001:db8:1:2::/64');
+	assert.equal(rateKey('2001:db8:1:2:bbbb:cccc:dddd:eeee'), '2001:db8:1:2::/64');
+	assert.equal(rateKey('2001:0db8::1'), '2001:db8:0:0::/64');
+	assert.equal(rateKey('::1'), '0:0:0:0::/64');
+	assert.equal(rateKey('203.0.113.7'), '203.0.113.7');
+	const g = new RateGate();
+	for (let i = 0; i < 5; i++) g.fail(`2001:db8:1:2::${i + 1}`);
+	assert.equal(g.admit('2001:db8:1:2::ffff'), false, 'another address in the same /64 is blocked too');
+	assert.ok(g.admit('2001:db8:1:3::1'));
+});

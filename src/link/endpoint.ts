@@ -11,8 +11,8 @@ export type LinkEndpointDeps = {
 	pairings: Pairings;
 	log: Logger;
 	clientAddress: (req: ServerRequestInfo) => string;
-	/** Takes over an authenticated connection (the session). */
-	onAuthenticated: (auth: Authenticated, ws: WsConnection) => void;
+	/** Takes over an authenticated connection (the session); a truthy result means its hello was valid. */
+	onAuthenticated: (auth: Authenticated, ws: WsConnection) => unknown;
 	gate?: RateGate;
 };
 
@@ -24,12 +24,19 @@ export function createLinkEndpoint(deps: LinkEndpointDeps): LinkEndpoint {
 	const handle = upgradeHandler(gate, deps.clientAddress, ws => {
 		void handshake(ws, {store: deps.store, pairings: deps.pairings, gate, log: deps.log}).then(auth => {
 			if (!auth) return;
-			try {
-				deps.onAuthenticated(auth, ws);
-			} catch (err) {
-				deps.log.warn('link session failed to start', {device: auth.device, err});
-				ws.close(1011);
-			}
+			// Only a connection that also sent a valid hello earns its IP the trusted slots: a replayed first
+			// handshake message completes the handshake but can never send one.
+			Promise.resolve()
+				.then(() => deps.onAuthenticated(auth, ws))
+				.then(
+					ok => {
+						if (ok) gate.trust(ws.remote);
+					},
+					err => {
+						deps.log.warn('link session failed to start', {device: auth.device, err});
+						ws.close(1011);
+					},
+				);
 		});
 	});
 	return {handle, gate};

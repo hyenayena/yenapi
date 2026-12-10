@@ -8,7 +8,6 @@ export const LIMITS = {
 	codeMs: 10 * 60_000,
 	pendingCodes: 4,
 	devices: 16,
-	sockets: 16,
 	unauthenticated: 8,
 	unauthenticatedPerIp: 2,
 	upgradesPerIpPerMinute: 30,

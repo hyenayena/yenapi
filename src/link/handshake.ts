@@ -84,7 +84,6 @@ export async function handshake(ws: WsConnection, deps: HandshakeDeps): Promise<
 			}
 			const [send, recv] = hs.split();
 			gate.release(ws.remote);
-			gate.trust(ws.remote);
 			log.info('link device paired', {device: pending.name, ip: ws.remote});
 			return {device: pending.name, version, transport: new Transport(send, recv, rs), mode: 'pair', inbox, fingerprint: fingerprint(server.pub, rs)};
 		}
@@ -99,7 +98,6 @@ export async function handshake(ws: WsConnection, deps: HandshakeDeps): Promise<
 		ws.send(hs.writeMessage(Buffer.alloc(0)));
 		const [send, recv] = hs.split();
 		gate.release(ws.remote);
-		gate.trust(ws.remote);
 		return {device: device.name, version, transport: new Transport(send, recv, hs.rs as Buffer), mode: 'connect', inbox, fingerprint: fingerprint(server.pub, hs.rs as Buffer)};
 	} catch (e) {
 		const f = e instanceof Fail ? e : new Fail('decrypt');

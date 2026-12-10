@@ -33,8 +33,9 @@ async function setup() {
 		log: noopLog,
 		handlerFor: t => (t === 'echo' ? (m, s) => (got.push(m), s.send({t: 'echo.r', text: m.text})) : undefined),
 		onFresh: s => void fresh.push(s.id),
+		stillPaired: auth => store.byKey(auth.transport.remoteStatic)?.name === auth.device,
 	});
-	const endpoint = createLinkEndpoint({store, pairings: new Pairings(), log: noopLog, clientAddress: req => req.socket.remoteAddress ?? '', onAuthenticated: (auth, ws) => void sessions.accept(auth, ws)});
+	const endpoint = createLinkEndpoint({store, pairings: new Pairings(), log: noopLog, clientAddress: req => req.socket.remoteAddress ?? '', onAuthenticated: (auth, ws) => sessions.accept(auth, ws)});
 	const http = createServer();
 	http.on('upgrade', (req, socket, head) => endpoint.handle(req, socket, head));
 	await new Promise<void>(r => http.listen(0, '127.0.0.1', r));
@@ -199,4 +200,31 @@ test('the kept messages are bounded by time and size: past them a resume is not 
 	for (let i = 0; i < 80; i++) session.send({t: 'big', big});
 	assert.equal(session.canResume(1), false, 'over 4 MiB the oldest go');
 	assert.throws(() => session.send({t: 'huge', big: 'z'.repeat(70_000)}), /larger than one Noise message/);
+});
+
+test('a device forgotten while its connection was in the handshake is closed after its hello', async () => {
+	const s = await setup();
+	const a = await Ui.connect(s);
+	s.store.remove('laptop');
+	a.hello();
+	assert.equal(await a.ws.waitClose(), 4005);
+	assert.equal(s.sessions.get('laptop'), undefined);
+});
+
+test('a peer cannot queue more than the inbox holds before the session reads it', async () => {
+	const {Inbox, INBOX_MAX_ITEMS} = await import('../../src/link/inbox.js');
+	let events: {onMessage(b: Buffer): void} | undefined;
+	const closed: number[] = [];
+	const ws: {listen(e: typeof events): void; close(c: number): void} = {listen: (e: typeof events) => void (events = e), close: (c: number) => void closed.push(c)};
+	const inbox = new Inbox(ws as never);
+	for (let i = 0; i < INBOX_MAX_ITEMS; i++) events!.onMessage(Buffer.alloc(10));
+	assert.deepEqual(closed, []);
+	events!.onMessage(Buffer.alloc(10));
+	assert.deepEqual(closed, [1008], 'one more item');
+	const other = new Inbox({...ws} as never);
+	events!.onMessage(Buffer.alloc(200 * 1024));
+	events!.onMessage(Buffer.alloc(100 * 1024));
+	assert.deepEqual(closed, [1008, 1008], 'over 256 KiB');
+	assert.equal((await other.next(Date.now() + 10))?.length, 200 * 1024);
+	assert.equal((await inbox.next(Date.now() + 10))?.length, 10);
 });

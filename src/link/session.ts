@@ -217,6 +217,8 @@ export type SessionDeps = {
 
 export type SessionsOptions = Omit<SessionDeps, 'now'> & {
 	now?: () => number;
+	/** Is the device still paired with this key? Checked after the hello, so a `forget` during a handshake holds. */
+	stillPaired?: (auth: Authenticated) => boolean;
 	/** A new session started (first connection, or a resume that could not go on): channels drop their state. */
 	onFresh?: (session: LinkSession, previous: LinkSession | undefined) => void;
 };
@@ -249,6 +251,10 @@ export class LinkSessions {
 		} catch (err) {
 			this.#opts.log.info('link protocol error', {device: auth.device, reason: err instanceof Error ? err.message.slice(0, 80) : 'unknown'});
 			ws.close(CLOSE_PROTOCOL);
+			return undefined;
+		}
+		if (this.#opts.stillPaired && !this.#opts.stillPaired(auth)) {
+			ws.close(CLOSE_FORGOTTEN);
 			return undefined;
 		}
 		const now = this.#now();

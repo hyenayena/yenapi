@@ -2,6 +2,16 @@ import {LIMITS} from '../limits.js';
 
 export const normalizeIp = (ip: string | undefined): string => (ip ?? 'unknown').replace(/^::ffff:/, '');
 
+/** The rate limits count an IPv6 client by its /64: one host is usually given a whole /64 to pick addresses from. */
+export function rateKey(ip: string): string {
+	if (!ip.includes(':')) return ip;
+	const [head = '', tail] = ip.toLowerCase().split('::');
+	const left = head === '' ? [] : head.split(':');
+	const right = tail === undefined || tail === '' ? [] : tail.split(':');
+	const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+	return `${groups.slice(0, 4).map(g => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
 type Entry = {upgrades: number[]; failures: number[]; blockedUntil: number; open: number};
 
 /** Per-IP counters: upgrades per minute, open unauthenticated sockets, failed handshakes and blocks. */
@@ -15,7 +25,8 @@ export class RateGate {
 		this.#now = now;
 	}
 
-	#entry(ip: string): Entry {
+	#entry(addr: string): Entry {
+		const ip = rateKey(addr);
 		let e = this.#ips.get(ip);
 		if (!e) {
 			if (this.#ips.size >= LIMITS.trackedIps) {
@@ -45,20 +56,21 @@ export class RateGate {
 
 	/** The socket finished its handshake (ok) or closed before it. */
 	release(ip: string): void {
-		const e = this.#ips.get(ip);
+		const e = this.#ips.get(rateKey(ip));
 		if (e && e.open > 0) e.open--;
 		if (this.#unauthenticated > 0) this.#unauthenticated--;
 	}
 
 	/** A ui signed in from this IP: it keeps its slots when the shared ones are full. */
-	trust(ip: string): void {
+	trust(addr: string): void {
+		const ip = rateKey(addr);
 		this.#trusted.delete(ip);
 		if (this.#trusted.size >= LIMITS.trustedIps) this.#trusted.delete(this.#trusted.keys().next().value as string);
 		this.#trusted.set(ip, this.#now() + LIMITS.trustedMs);
 	}
 
 	trusted(ip: string): boolean {
-		const until = this.#trusted.get(ip);
+		const until = this.#trusted.get(rateKey(ip));
 		return until !== undefined && until > this.#now();
 	}
 

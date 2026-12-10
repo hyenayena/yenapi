@@ -6,15 +6,19 @@ import {ProtocolError, type ChannelHandler, type LinkSession, type Message} from
 const OUT_CHUNK = 32 * 1024;
 const IN_MAX = 64 * 1024;
 const SIZE_WAIT_MS = 10_000;
+/** A program whose app stays away this long (the session's own keep time) is ended: nobody can see or stop it. */
+export const AWAY_MS = 5 * 60_000;
+const SWEEP_MS = 30_000;
 const ID = /^[A-Za-z0-9-]{1,32}$/;
 
 export type TermChannelDeps = {
 	session: (device: string) => LinkSession | undefined;
 	log: Logger;
 	spawn?: (spec: PtySpec) => Pty;
+	now?: () => number;
 };
 
-type Term = {id: string; pty?: Pty; sized?: (size: {cols: number; rows: number}) => void};
+type Term = {id: string; pty?: Pty; sized?: (size: {cols: number; rows: number}) => void; awaySince?: number};
 
 const size = (m: Message): {cols: number; rows: number} => {
 	const {cols, rows} = m;
@@ -26,7 +30,25 @@ const size = (m: Message): {cols: number; rows: number} => {
 export function createTermChannel(deps: TermChannelDeps) {
 	const terms = new Map<string, Term>();
 	const spawn = deps.spawn ?? spawnPty;
+	const now = deps.now ?? Date.now;
 	let next = 0;
+
+	/** Ends programs whose app has been away longer than AWAY_MS. */
+	function sweep(): void {
+		for (const [device, t] of terms) {
+			if (deps.session(device)?.connected) {
+				t.awaySince = undefined;
+				continue;
+			}
+			t.awaySince ??= now();
+			if (now() - t.awaySince > AWAY_MS) {
+				deps.log.info('link terminal ended: the app stayed away', {device});
+				t.pty?.kill();
+			}
+		}
+	}
+	const timer = setInterval(sweep, SWEEP_MS);
+	timer.unref();
 
 	/** Runs `spec` in a terminal the device's app shows; resolves when the program ends. */
 	async function open(device: string, spec: TerminalSpec, signal?: AbortSignal): Promise<TerminalExit> {
@@ -94,6 +116,7 @@ export function createTermChannel(deps: TermChannelDeps) {
 	return {
 		handlers,
 		open,
+		sweep,
 		/** A fresh session: the app redraws the terminal by sending its size again. */
 		onFresh(session: LinkSession): void {
 			const t = terms.get(session.device);

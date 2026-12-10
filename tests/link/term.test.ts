@@ -92,3 +92,23 @@ test('the terminal command needs the app, and never runs for an assistant', asyn
 	assert.deepEqual((specs[0] as {command: string; args: string[]}).command, 'sh');
 	assert.equal(cmd.agent, 'deny');
 });
+
+test('a program whose app stays away past the keep time is ended', async () => {
+	const {s, sent} = fakeSession();
+	let connected = true;
+	Object.defineProperty(s, 'connected', {get: () => connected});
+	let now = 0;
+	const {AWAY_MS} = await import('../../src/link/channels/term.js');
+	const ch = createTermChannel({session: () => s, log: noopLog, now: () => now});
+	const run = ch.open('laptop', {command: 'sh', args: ['-c', 'while :; do sleep 0.05; done']});
+	await until(() => sent.length === 1);
+	ch.handlers['term.size']!({t: 'term.size', id: 't1', cols: 80, rows: 24}, s);
+	await new Promise(r => setTimeout(r, 100));
+	connected = false;
+	ch.sweep();
+	now += AWAY_MS - 1;
+	ch.sweep();
+	now += 2;
+	ch.sweep();
+	assert.ok((await run).signal);
+});

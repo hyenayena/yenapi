@@ -180,6 +180,7 @@ const linkSessions = new LinkSessions({
 	version: await hostVersion(),
 	log: logger.child('link'),
 	handlerFor: t => (Object.hasOwn(linkHandlers, t) ? linkHandlers[t] : undefined),
+	stillPaired: auth => linkStore?.byKey(auth.transport.remoteStatic)?.name === auth.device,
 	onFresh: session => {
 		runChannel.onFresh(session);
 		chatChannel.onFresh(session);
@@ -325,7 +326,12 @@ async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0],
 			pairings: linkPairings,
 			log: logger.child('link'),
 			clientAddress,
-			onAuthenticated: (auth, ws) => void linkSessions.accept(auth, ws),
+			onAuthenticated: async (auth, ws) => {
+				const session = await linkSessions.accept(auth, ws);
+				// When it last came is what tells the owner a lost device is still in use (link devices).
+				if (session) linkStore.seen(session.device);
+				return session;
+			},
 		});
 		hostServer.registerHostUpgrade('/ui', endpoint.handle);
 	}

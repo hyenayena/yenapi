@@ -95,3 +95,11 @@ Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: th
 - 16 open runs per session; one session per device (a new connection with the same device key replaces the old one, which closes with 4000).
 - `./yenapi devices` lists the paired devices (name, platform, last seen, fingerprint); `./yenapi forget <name>` revokes one and closes its connection at once.
 - Logs hold metadata only: device names, message types, sizes, outcomes; an IP only for a refused or failed handshake. Never content, keys, codes or secrets.
+
+## Known limits and risks (security review, 2026-12-10)
+- A paired device has the user's full power: any console line and a shell (`terminal`). A stolen device can plant something before it is forgotten (a scheduled task, a module, a doer pairing); `./yenapi forget` ends its connection and sessions at once but does not undo what it did. `link devices` shows when each device was last seen.
+- A device cannot pair or unpair devices: `link pair|devices|forget` refuse runs from the ui, so pairing needs the server's own terminal.
+- The api's static key has no rotation command yet; a leaked server key means pairing every device again after replacing `server-key.json`.
+- Unauthenticated connections share 8 slots (2 per IP, IPv6 counted by /64); IPs where a device said hello lately keep their own. A flood from many addresses can delay a new device's pairing, not a known device's connection.
+- Before a session reads them, at most 16 messages or 256 KiB wait per connection; a session keeps at most 4 MiB for 5 minutes per device; a terminal whose app stays away 5 minutes is ended.
+- The pairing code is shown once in the server's terminal; it works once, for 10 minutes, and only together with the server's key it carries.

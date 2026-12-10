@@ -1,4 +1,4 @@
-import {lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {generateKeyPair, publicOf, Secret} from './noise/primitives.js';
 import {LIMITS} from './limits.js';
@@ -21,6 +21,7 @@ export class LinkStore {
 	#ensureDir(): void {
 		mkdirSync(this.#dir, {recursive: true, mode: 0o700});
 		if (!lstatSync(this.#dir).isDirectory()) throw new Error('The link data folder is not a folder');
+		chmodSync(this.#dir, 0o700);
 	}
 
 	#read(file: string): unknown {
@@ -39,6 +40,8 @@ export class LinkStore {
 		this.#ensureDir();
 		const full = path.join(this.#dir, file);
 		const tmp = `${full}.${process.pid}.tmp`;
+		// A crash can leave this name behind, and in a container the service often gets the same pid again.
+		rmSync(tmp, {force: true});
 		writeFileSync(tmp, `${JSON.stringify(value, null, '\t')}\n`, {mode: 0o600, flag: 'wx'});
 		renameSync(tmp, full);
 	}
