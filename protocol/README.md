@@ -17,7 +17,7 @@ Status: draft, not implemented.
 
 ## Hello (clear, first binary message from the ui, within 5 s)
 - Bytes `59 4C 4B 31` (`YLK1`), then the lowest and the highest protocol version the ui speaks (one byte each), then the mode: `0x01` (pair) followed by the 8-byte pairing id, or `0x02` (connect).
-- The api picks the highest version both speak; none: close 4002 (`unsupported version`).
+- The api picks the highest version both speak and answers with one clear byte, that version; none: close 4002 (`unsupported version`). The ui then starts the handshake.
 - Prologue of the Noise handshake: ASCII `yena-link/1\n` followed by the hello bytes and the chosen version byte, so the hello and the version cannot be changed on the way (no downgrade).
 
 ## Handshakes
@@ -39,11 +39,13 @@ Status: draft, not implemented.
 - Rekey as in the doer protocol: `{"t":"rekey"}` as the last message under the current send key, then `Rekey()`; each side rekeys its send direction every 4096 messages or 10 minutes.
 
 ## Session, acknowledgements and resume
-- After the handshake the ui sends `{"t":"hello","ui":"<semver>","platform":"macos|linux|windows","arch":"aarch64|x86_64","device":"<name>"?,"session":"<id>"?,"acked":n?}` within 5 s (`device` only right after pairing; `session` and `acked` when it resumes). The api answers `{"t":"welcome","api":"<semver>","session":"<id>","resumed":bool,"acked":n}`.
-- Every other application message except `ack` and `rekey` carries `"seq":n`, counted per direction from 1 within a session. Each side sends `{"t":"ack","seq":n}` for what it received, at least every 64 messages or 1 s.
+- After the handshake the ui sends `{"t":"hello","ui":"<semver>","platform":"macos|linux|windows","arch":"aarch64|x86_64","session":"<id>"?,"acked":n?}` within 5 s (`session` and `acked` when it resumes). The device's name is the one given to `./yenapi pair`. The api answers `{"t":"welcome","api":"<semver>","session":"<id>","resumed":bool,"acked":n}`.
+- Every other application message except `ack`, `rekey` and the `nb` ones carries `"seq":n`, counted per direction from 1 within a session. Each side sends `{"t":"ack","seq":n}` for what it received, at least every 64 messages or 1 s.
 - A sender keeps what the other side has not acknowledged: the api up to 5 minutes or 4 MiB per session, the ui up to 5 minutes or 1 MiB. On resume each side sends again everything after the other's `acked`.
 - When the api no longer holds everything the ui missed (`resumed:false`), the session starts fresh: the ui drops its channel state; runs still going on the api go on and the ui gets `run.lost` for each (their output from now on), the chat sends a snapshot, a terminal sends `term.lost`.
-- Messages marked `"nb":true` are never kept for resending (secrets, terminal input). If the connection drops before one is acknowledged, it is lost: a lost secret `reply` ends its run with an error that says to run it again.
+- Messages marked `"nb":true` carry no `seq`, are not acknowledged and are never kept for resending (secrets, terminal input). If the connection drops while one is on the way, it is lost: a lost secret `reply` ends its run with an error that says to run it again.
+
+- Close codes: 4001 authentication failed, 4002 no shared version, 4003 protocol error (a bad hello, a `seq` out of order, an unknown `t`), 4004 replaced by a newer connection of the same device, 4005 the device was forgotten.
 
 ## Channels
 Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: the receiver closes the connection. Ids are `[A-Za-z0-9-]{1,32}`, chosen by the side that opens the run, question or transfer.

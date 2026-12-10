@@ -23,9 +23,12 @@ import {loadPlugins} from './pm/plugins.js';
 import {loadableModules} from './pm/versions.js';
 import {connectService, restartingServiceAfterChange, startServiceServer, type ServiceConnection} from './service.js';
 import {createLinkCommand} from './link/command.js';
+import {createLinkEndpoint} from './link/endpoint.js';
+import {LinkSessions} from './link/session.js';
 import {Pairings} from './link/pairing.js';
 import {LinkStore} from './link/store.js';
 import {readServerConfig} from './server/config.js';
+import {clientAddress} from './server/proxy.js';
 import {createHostServer} from './server/server.js';
 import {createUpdateCommand} from './update-command.js';
 import {startUpdateCheck} from './updates.js';
@@ -161,7 +164,9 @@ const hostServer = createHostServer({config: readServerConfig(process.env), log:
 // The ui link's keys live in the host data; pending pairing codes only in the service's memory.
 const linkStore = process.env.YENA_DATA ? new LinkStore(path.join(stateDir, 'link')) : undefined;
 const linkPairings = new Pairings();
-hostCommands.push(createLinkCommand({store: linkStore, pairings: linkPairings, baseUrl: () => hostServer.baseUrl(), log: logger.child('link')}));
+// The channels (run, chat, term, …) register their message types here.
+const linkSessions = new LinkSessions({version: await hostVersion(), log: logger.child('link'), handlerFor: () => undefined});
+hostCommands.push(createLinkCommand({store: linkStore, pairings: linkPairings, baseUrl: () => hostServer.baseUrl(), log: logger.child('link'), onForget: name => linkSessions.forget(name)}));
 setHostLog(logger);
 installProcessHooks(logger);
 
@@ -287,6 +292,16 @@ async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0],
 	};
 	restartSelf = restart;
 	await startServiceServer({handler, log, restart});
+	if (linkStore) {
+		const endpoint = createLinkEndpoint({
+			store: linkStore,
+			pairings: linkPairings,
+			log: logger.child('link'),
+			clientAddress,
+			onAuthenticated: (auth, ws) => void linkSessions.accept(auth, ws),
+		});
+		hostServer.registerHostUpgrade('/ui', endpoint.handle);
+	}
 	hostServer.start();
 	const serverState = hostServer.status();
 	if (serverState.state === 'failed') console.error(`Warning: the web server is off: ${terminalText(serverState.error ?? 'unknown error', 300)}`);
