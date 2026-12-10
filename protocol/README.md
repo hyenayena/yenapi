@@ -1,0 +1,88 @@
+# yena link protocol v1 (draft)
+
+The contract between the **ui** (the yena app on the user's machine) and the **api** (the yenapi host itself, not a module) for everything the ui does: running console lines, the chat, terminal programs, the command catalogue and the modules' ui bundles.
+This file is normative. `vectors.json` (to come with the first implementation) holds byte-exact test vectors that both sides check. `yena` keeps a copy of this folder; neither side changes it alone.
+
+Status: draft, not implemented.
+
+## Roles and trust
+- The api is the server: it runs commands, holds the data and every credential. The ui shows, asks and types; it never holds a credential except its own device key.
+- A paired ui has the user's full power over the api (it can run any console line the user can). Pairing therefore happens only by a code made on the server itself (`./yenapi pair`), and every device can be revoked there at once.
+- Static keys: X25519. The api has one server key, kept by the host (private, never shown). Each ui device has its own key, kept in the platform's secure store (Keychain, Credential Manager, Secret Service; without one, a file encrypted with a passphrase).
+- The proxy in front of the api (Caddy, nginx, a Cloudflare Tunnel) is not trusted: everything after the clear hello is Noise-encrypted end to end, whatever TLS the proxy adds or removes.
+
+## Transport
+- WebSocket (RFC 6455) on the host's web server port (the server modules such as `web`, `doer` and `pin` build on), path `/ui`; binary messages only; one WebSocket message is one protocol unit.
+- The ui sends no `Origin` header. The api refuses an upgrade with `Origin` (browsers: 403), a text frame (close 1003), fragmented or compressed frames (no extensions are negotiated) and any frame over 65 535 bytes (close 1009).
+
+## Hello (clear, first binary message from the ui, within 5 s)
+- Bytes `59 4C 4B 31` (`YLK1`), then the lowest and the highest protocol version the ui speaks (one byte each), then the mode: `0x01` (pair) followed by the 8-byte pairing id, or `0x02` (connect).
+- The api picks the highest version both speak; none: close 4002 (`unsupported version`).
+- Prologue of the Noise handshake: ASCII `yena-link/1\n` followed by the hello bytes and the chosen version byte, so the hello and the version cannot be changed on the way (no downgrade).
+
+## Handshakes
+- Pair: `Noise_XXpsk3_25519_ChaChaPoly_SHA256`, the ui is the initiator, the PSK comes from the pairing code. After message 2 the ui checks that the api's static key equals the key in the code and aborts otherwise. The api looks the pairing id up among pending codes; an unknown or used id closes with 4001 and counts as a failure.
+- Connect: `Noise_IK_25519_ChaChaPoly_SHA256`, the ui is the initiator and knows the api's pinned static key; the api takes the ui's static from message 1 and accepts only the key of a paired, not revoked device.
+- Handshake payloads are empty; each handshake message is at most 1024 bytes; the handshake completes within 10 s of the upgrade. Every failure closes with 4001 and no detail.
+- Each connection gets fresh ephemeral keys (forward secrecy): a recorded connection stays unreadable even if a static key leaks later.
+
+## Pairing code
+- Made only by `./yenapi pair [name]` on the server (never by a console command a model can run); single use; valid 10 minutes.
+- Payload: `0x01` (version) | api static public (32) | PSK (32) | pairing id (8) | expiry, unix seconds, u32 big-endian (4) | URL length (1) | URL (UTF-8, 1..200 bytes, normalized as in the doer protocol, default path `/ui`).
+- Checksum: the first 4 bytes of SHA-256(`"yena link code v1\0"` || payload).
+- Code: `YL1-` + Crockford base32 of payload || checksum in groups of 8 joined by `-` (encoding and parsing as in the doer protocol).
+- Fingerprint: SHA-256(`"yena link fingerprint v1\0"` || api static public || ui static public), the first 6 bytes, each an index into `words.txt` (the doer protocol's list), joined by spaces. After pairing both sides show the six words; different words: `./yenapi forget <name>` and pair again.
+
+## Transport messages
+- Every later WebSocket message is one Noise transport message (at most 65 535 bytes, so at most 65 519 bytes of plaintext); the plaintext is one UTF-8 JSON object. A decryption failure closes the connection.
+- Rekey as in the doer protocol: `{"t":"rekey"}` as the last message under the current send key, then `Rekey()`; each side rekeys its send direction every 4096 messages or 10 minutes.
+
+## Session, acknowledgements and resume
+- After the handshake the ui sends `{"t":"hello","ui":"<semver>","platform":"macos|linux|windows","arch":"aarch64|x86_64","device":"<name>"?,"session":"<id>"?,"acked":n?}` within 5 s (`device` only right after pairing; `session` and `acked` when it resumes). The api answers `{"t":"welcome","api":"<semver>","session":"<id>","resumed":bool,"acked":n}`.
+- Every other application message except `ack` and `rekey` carries `"seq":n`, counted per direction from 1 within a session. Each side sends `{"t":"ack","seq":n}` for what it received, at least every 64 messages or 1 s.
+- A sender keeps what the other side has not acknowledged: the api up to 5 minutes or 4 MiB per session, the ui up to 5 minutes or 1 MiB. On resume each side sends again everything after the other's `acked`.
+- When the api no longer holds everything the ui missed (`resumed:false`), the session starts fresh: the ui drops its channel state; runs still going on the api go on and the ui gets `run.lost` for each (their output from now on), the chat sends a snapshot, a terminal sends `term.lost`.
+- Messages marked `"nb":true` are never kept for resending (secrets, terminal input). If the connection drops before one is acknowledged, it is lost: a lost secret `reply` ends its run with an error that says to run it again.
+
+## Channels
+Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: the receiver closes the connection. Ids are `[A-Za-z0-9-]{1,32}`, chosen by the side that opens the run, question or transfer.
+
+### run (console lines)
+- ui → api: `{"t":"run","id","name","args":[…],"caller"?}` (at most 256 args, each at most 16 KiB), `{"t":"cancel","id"}`.
+- api → ui: `{"t":"print","id","text"}`, `{"t":"styled","id","blocks":[…]}` (core's styled blocks), `{"t":"done","id","error"?:{"message","kind"?}}`, `{"t":"run.lost","id"}`.
+- Questions (api → ui, the run waits): `{"t":"ask","id","q","question"}` (yes or no) and `{"t":"prompt","id","q","kind":"text|secret|typed|choice","label","initial"?,"choices"?:[…],"expect"?}` (`typed`: the user types `expect` to confirm, e.g. `reset`).
+- Answers (ui → api): `{"t":"answer","id","q","yes":bool}`, `{"t":"reply","id","q","value"?,"cancel"?:true}`; a `reply` to a `secret` prompt is `"nb":true`.
+- `{"t":"edit","id","q","name","text"}` (api → ui): the ui opens the user's editor on that text (a temporary file, mode 0600, removed afterwards) and answers `{"t":"edited","id","q","text"?,"cancel"?:true}`. Text at most 1 MiB, sent in `data` chunks when larger than one message.
+- `{"t":"clipboard","id","text"}` (api → ui): the ui puts the text on the user's clipboard.
+
+### term (programs that take over the terminal)
+- api → ui `{"t":"term","id","op":"open"}` when a run hands over the terminal (`claude code`, a sign-in); the ui puts its terminal in raw mode and answers `{"t":"term.size","id","cols","rows"}`, again on every resize.
+- ui → api `{"t":"term.in","id","b64"}` (`"nb":true`); api → ui `{"t":"term.out","id","b64"}`; api → ui `{"t":"term.exit","id","code"?,"signal"?}` gives the terminal back. `{"t":"term.lost","id"}` after a fresh session: the ui redraws by sending `term.size`.
+- The api runs the program in a PTY; at most one open terminal per session.
+
+### chat
+- `{"t":"chat","frame":{…}}` both ways: a frame of the chat module's host protocol (`chat/host.md`), carried unchanged and checked by the chat's own validators.
+
+### catalog
+- ui → api `{"t":"catalog","id"}`; api → ui `{"t":"catalog.list","id","commands":[…]}` (names, usage, descriptions, options: what help and completion need, never handlers).
+
+### modules (ui bundles)
+- ui → api `{"t":"modules","id"}`; api → ui `{"t":"modules.list","id","modules":[{"name","version","ui":{"sha256","size"}?}]}` (only modules with a ui part carry `ui`).
+- ui → api `{"t":"bundle","id","name","sha256"}`; api → ui `data` chunks then `{"t":"bundle.done","id","size","sha256"}`; the ui checks the hash before it loads anything. At most 8 MiB per bundle.
+
+### data (large payloads)
+- `{"t":"data","id","n":k,"b64","last":bool}`: chunks of at most 32 KiB raw for `edit`, `edited` and bundles; `n` counts from 0.
+
+### errors
+- `{"t":"error","id"?,"code","message"}` with code `invalid`, `not_found`, `denied`, `busy`, `too_large`, `blocked`, `cancelled`, `failed`, `protocol`.
+
+## Secrets
+- A secret the user types reaches the api only as the `reply` to a `secret` prompt. The api hands the value to the waiting command and nothing else: it is not logged, not echoed, not kept for resending; the ui keeps it in no history and clears its input.
+- Both sides scan every other application message in both directions (the JSON text and decoded `b64` of `edit`, `edited` and `data`), with the doer protocol's patterns and its 512-byte carry-over per id. On a hit the message is not sent (or dropped when received), the run ends with `blocked` naming the pattern id, and both sides record a metadata event.
+- `term.in` and `term.out` are not scanned: they carry only what the user runs in that terminal, and a raw stream cut in the middle would break the program.
+
+## Limits and hardening
+- As the doer endpoint: 32 unauthenticated sockets (2 per IP), 30 upgrades per IP per minute, 5 failed handshakes per IP in 10 minutes block it for 15; hello 5 s, handshake 10 s; pings every 30 s, closed after 90 s of silence.
+- 16 open runs per session; one session per device (a new connection with the same device key replaces the old one, which closes with 4000).
+- `./yenapi devices` lists the paired devices (name, platform, last seen, fingerprint); `./yenapi forget <name>` revokes one and closes its connection at once.
+- Logs hold metadata only: device names, message types, sizes, outcomes; an IP only for a refused or failed handshake. Never content, keys, codes or secrets.
