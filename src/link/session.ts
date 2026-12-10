@@ -179,10 +179,9 @@ export class LinkSession {
 		this.#detachedAt = undefined;
 		this.#unacked = 0;
 		this.#write(JSON.stringify({t: 'welcome', api: this.#deps.version, session: this.id, resumed: resumeFrom !== undefined, acked: this.#inSeq}));
-		if (resumeFrom !== undefined) {
-			this.#dropAcked(resumeFrom);
-			for (const k of this.#kept) this.#write(k.text);
-		}
+		// A resume sends again what the ui missed; a fresh session what was sent before it attached (run.lost).
+		if (resumeFrom !== undefined) this.#dropAcked(resumeFrom);
+		for (const k of this.#kept) this.#write(k.text);
 		conn.auth.inbox.stream(b => {
 			if (this.#conn !== conn) return;
 			try {

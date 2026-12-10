@@ -3,7 +3,7 @@ import {readFile, realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {register} from 'tsx/esm/api';
-import type {BuildInfo, HeadlessMain, Logger, ServiceHandler} from './api.js';
+import type {BuildInfo, HeadlessMain, LineRunner, Logger, ServiceHandler} from './api.js';
 import {createCredentialBroker} from './credentials.js';
 import {clearDevFailure, devLaunchTarget, publicDevFailure, errorFailure, isDevChild, reportReady, resetTerminal, runDevChild, writeDevFailure} from './dev-launch.js';
 import {createEventBus} from './events.js';
@@ -24,7 +24,8 @@ import {loadableModules} from './pm/versions.js';
 import {connectService, restartingServiceAfterChange, startServiceServer, type ServiceConnection} from './service.js';
 import {createLinkCommand} from './link/command.js';
 import {createLinkEndpoint} from './link/endpoint.js';
-import {LinkSessions} from './link/session.js';
+import {createRunChannel} from './link/channels/run.js';
+import {LinkSessions, type ChannelHandler} from './link/session.js';
 import {Pairings} from './link/pairing.js';
 import {LinkStore} from './link/store.js';
 import {readServerConfig} from './server/config.js';
@@ -164,9 +165,21 @@ const hostServer = createHostServer({config: readServerConfig(process.env), log:
 // The ui link's keys live in the host data; pending pairing codes only in the service's memory.
 const linkStore = process.env.YENA_DATA ? new LinkStore(path.join(stateDir, 'link')) : undefined;
 const linkPairings = new Pairings();
-// The channels (run, chat, term, …) register their message types here.
-const linkSessions = new LinkSessions({version: await hostVersion(), log: logger.child('link'), handlerFor: () => undefined});
-hostCommands.push(createLinkCommand({store: linkStore, pairings: linkPairings, baseUrl: () => hostServer.baseUrl(), log: logger.child('link'), onForget: name => linkSessions.forget(name)}));
+// Console lines from a paired ui run through core in the service (it hands over its runner there).
+let lineRunner: LineRunner | undefined;
+const runChannel = createRunChannel({session: device => linkSessions.get(device), runner: () => lineRunner, log: logger.child('link')});
+const linkHandlers: Record<string, ChannelHandler> = {...runChannel.handlers};
+const linkSessions = new LinkSessions({
+	version: await hostVersion(),
+	log: logger.child('link'),
+	handlerFor: t => (Object.hasOwn(linkHandlers, t) ? linkHandlers[t] : undefined),
+	onFresh: session => runChannel.onFresh(session),
+});
+const forgetDevice = (name: string): void => {
+	linkSessions.forget(name);
+	runChannel.forget(name);
+};
+hostCommands.push(createLinkCommand({store: linkStore, pairings: linkPairings, baseUrl: () => hostServer.baseUrl(), log: logger.child('link'), onForget: forgetDevice}));
 setHostLog(logger);
 installProcessHooks(logger);
 
@@ -282,7 +295,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 /** The service: core starts the service commands and hands over its handler; the socket keeps the process alive. */
 async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0], manifest: Manifest) {
 	let handler: ServiceHandler | undefined;
-	await main(yena, {args: [], serve: {listen: h => void (handler = h)}});
+	await main(yena, {args: [], serve: {listen: h => void (handler = h), lines: r => void (lineRunner = r)}});
 	if (!handler) throw new Error(`${CORE} ${manifest.version} cannot run as the background service; update it with: mod update ${CORE}`);
 	const log = logger.child('service');
 	// A restart (asked by a console run or by update) ends the process; bin/serve starts it again at once.

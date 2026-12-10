@@ -16,11 +16,13 @@ export type LinkCommandDeps = {
 };
 
 const ONLY_YOU = (sub: string) => `"link ${sub}" is only for you to run on the server (./yenapi ${sub}), never for an assistant`;
+const NOT_FROM_UI = (sub: string) => `"link ${sub}" runs only in the server's own terminal (./yenapi ${sub}), not from a paired yena app: a device cannot pair or unpair devices`;
 const NO_SERVICE = 'The yenapi service is not running, and pairing lives there: start it (./yenapi restart) and run this again';
 
-/** Refuses an assistant's run and a run outside the service. */
+/** Refuses an assistant's run, a paired ui's run and a run outside the service. */
 function guard(ctx: CommandContext, sub: string, needsService: boolean): void {
 	if (ctx.caller !== undefined || ctx.confirm !== undefined) throw Object.assign(new Error(ONLY_YOU(sub)), {kind: 'failed' as const});
+	if (ctx.origin === 'ui') throw Object.assign(new Error(NOT_FROM_UI(sub)), {kind: 'failed' as const});
 	if (needsService && ctx.headless === true) throw Object.assign(new Error(NO_SERVICE), {kind: 'failed' as const});
 }
 

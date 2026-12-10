@@ -51,7 +51,9 @@ Status: draft, not implemented.
 Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: the receiver closes the connection. Ids are `[A-Za-z0-9-]{1,32}`, chosen by the side that opens the run, question or transfer.
 
 ### run (console lines)
-- ui → api: `{"t":"run","id","name","args":[…],"caller"?}` (at most 256 args, each at most 16 KiB), `{"t":"cancel","id"}`.
+- ui → api: `{"t":"run","id","line"}` (one console line as the user would type it; the api parses it with the console's own rules), `{"t":"cancel","id"}`. At most 16 runs at once per device; one more ends at once with `done` and error kind `limit`.
+- The line runs in the api's service as the user (no `caller`), marked as coming from the ui: what only the server's own terminal may do (`link pair|devices|forget`) refuses it.
+- `print` text and `styled` blocks over 48 KiB come in several messages.
 - api → ui: `{"t":"print","id","text"}`, `{"t":"styled","id","blocks":[…]}` (core's styled blocks), `{"t":"done","id","error"?:{"message","kind"?}}`, `{"t":"run.lost","id"}`.
 - Questions (api → ui, the run waits): `{"t":"ask","id","q","question"}` (yes or no) and `{"t":"prompt","id","q","kind":"text|secret|typed|choice","label","initial"?,"choices"?:[…],"expect"?}` (`typed`: the user types `expect` to confirm, e.g. `reset`).
 - Answers (ui → api): `{"t":"answer","id","q","yes":bool}`, `{"t":"reply","id","q","value"?,"cancel"?:true}`; a `reply` to a `secret` prompt is `"nb":true`.

@@ -56,6 +56,7 @@ test('an assistant run, a run outside the service and bad names are refused', as
 	await assert.rejects(async () => s.cmd.run(['pair'], s.ctx({caller: 'claude'})), /only for you to run on the server/);
 	await assert.rejects(async () => s.cmd.run(['devices'], s.ctx({confirm: async () => true})), /only for you/);
 	await assert.rejects(async () => s.cmd.run(['pair'], s.ctx({headless: true})), /service is not running/);
+	for (const sub of [['pair'], ['devices'], ['forget', 'x']]) await assert.rejects(async () => s.cmd.run(sub, s.ctx({origin: 'ui'})), /not from a paired yena app/, sub[0]);
 	await assert.rejects(async () => s.cmd.run(['pair', 'Bad Name'], s.ctx()), (e: Error & {kind?: string}) => e.kind === 'usage');
 	s.store.add('laptop', Buffer.alloc(32, 2));
 	await assert.rejects(async () => s.cmd.run(['pair', 'laptop'], s.ctx()), /already paired/);

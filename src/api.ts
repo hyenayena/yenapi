@@ -112,6 +112,8 @@ export type CommandContext = {
 	// Set for an assistant's run: asks the user a yes/no question while the command runs (false when it cannot ask).
 	// Unset when the user typed the line themselves.
 	confirm?: (question: string) => Promise<boolean>;
+	/** 'ui': a paired yena app sent the line over the link; what only the server's own terminal may do refuses it. */
+	origin?: 'ui';
 };
 
 export type SettingOption = {
@@ -415,7 +417,18 @@ export type HeadlessRequest = {
 	args: string[];
 	catalog?: boolean;
 	// The background service: core starts the service commands and answers the windows through listen.
-	serve?: {listen: (handler: ServiceHandler) => void};
+	serve?: {listen: (handler: ServiceHandler) => void; lines?: (runner: LineRunner) => void};
 };
+
+/** Where one ui-run line's output goes, and how it is cancelled. */
+export type LineIo = {
+	print(text: string): void;
+	printStyled(blocks: readonly StyledBlock[]): void;
+	signal: AbortSignal;
+	copyToClipboard?(text: string): boolean;
+};
+
+/** Runs one console line for a paired ui in the service: any command, as if the user typed it in the console. */
+export type LineRunner = (line: string, io: LineIo) => Promise<void>;
 
 export type HeadlessMain = (yena: Yena, request: HeadlessRequest) => Promise<void>;
