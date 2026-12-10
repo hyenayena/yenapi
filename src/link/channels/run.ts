@@ -42,7 +42,7 @@ function checkPrompt(req: PromptRequest): PromptRequest {
 	const {kind, label, initial, choices, expect} = req ?? ({} as PromptRequest);
 	if (!['text', 'secret', 'typed', 'choice'].includes(kind)) throw new Error('A prompt kind is text, secret, typed or choice');
 	if (typeof label !== 'string' || label.length > LABEL_CHARS) throw new Error(`A prompt label is at most ${LABEL_CHARS} characters`);
-	if (initial !== undefined && (typeof initial !== 'string' || Buffer.byteLength(initial) > VALUE_BYTES)) throw new Error('A prompt initial value is at most 16 KiB');
+	if (initial !== undefined && (typeof initial !== 'string' || jsonBytes(initial) > VALUE_BYTES)) throw new Error('A prompt initial value is at most 16 KiB');
 	if (kind === 'choice' && (!Array.isArray(choices) || choices.length === 0 || choices.length > MAX_CHOICES || choices.some(c => typeof c !== 'string' || c.length > LABEL_CHARS))) throw new Error(`A choice prompt has 1 to ${MAX_CHOICES} choices`);
 	if (kind === 'typed' && (typeof expect !== 'string' || expect === '' || expect.length > 64)) throw new Error('A typed prompt names the text to type (1 to 64 characters)');
 	return {kind, label, ...(initial !== undefined && kind !== 'secret' && {initial}), ...(kind === 'choice' && {choices: [...(choices as string[])]}), ...(kind === 'typed' && {expect})};
@@ -52,14 +52,17 @@ const only = (m: Message, keys: readonly string[]): void => {
 	if (Object.keys(m).some(k => !keys.includes(k))) throw new ProtocolError(`unknown key in ${m.t}`);
 };
 
-/** Splits text into pieces of at most CHUNK UTF-8 bytes, on code point boundaries. */
+/** The bytes `text` takes inside a JSON message: escapes count (a control character is six bytes there). */
+export const jsonBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
+
+/** Splits text into pieces whose JSON takes at most CHUNK bytes, on code point boundaries. */
 export function chunks(text: string): string[] {
-	if (Buffer.byteLength(text) <= CHUNK) return [text];
+	if (jsonBytes(text) <= CHUNK) return [text];
 	const out: string[] = [];
 	let cur = '';
 	let size = 0;
 	for (const ch of text) {
-		const n = Buffer.byteLength(ch);
+		const n = jsonBytes(ch);
 		if (size + n > CHUNK) {
 			out.push(cur);
 			cur = '';
@@ -179,7 +182,7 @@ export function createRunChannel(deps: RunChannelDeps) {
 			...(deps.terminal && {terminal: (spec: TerminalSpec) => deps.terminal!(device, spec, run.controller.signal)}),
 			dialog,
 			copyToClipboard(text: string): boolean {
-				if (Buffer.byteLength(text) > CHUNK) return false;
+				if (jsonBytes(text) > CHUNK) return false;
 				send(device, {t: 'clipboard', id, text});
 				return true;
 			},

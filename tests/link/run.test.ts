@@ -218,3 +218,20 @@ test('cancelling the run ends its open question; a fresh session asks again', as
 	await tick();
 	assert.match(String((r.result.error as Error).message), /cancelled/);
 });
+
+test('output full of control characters still fits: pieces are measured as JSON, escapes included', async () => {
+	const {chunks, jsonBytes} = await import('../../src/link/channels/run.js');
+	const {MAX_PLAINTEXT} = await import('../../src/link/noise/transport.js');
+	const text = '\x00\x1b'.repeat(40_000) + 'end';
+	const parts = chunks(text);
+	assert.equal(parts.join(''), text);
+	assert.ok(parts.length > 5);
+	for (const p of parts) assert.ok(Buffer.byteLength(JSON.stringify({t: 'print', id: 'r1', text: p, seq: 999_999})) <= MAX_PLAINTEXT);
+	assert.equal(jsonBytes('a"\n'), 5);
+	const t = setup(async (_line, io) => io.print(text));
+	t.ch.handlers.run!({t: 'run', id: 'big', line: 'x'}, t.s);
+	await tick();
+	assert.equal(t.sent.at(-1)?.t, 'done');
+	assert.equal(t.sent.at(-1)?.error, undefined, 'the run did not fail on a message too large');
+	assert.equal(t.sent.filter(m => m.t === 'print').map(m => m.text).join(''), text);
+});
