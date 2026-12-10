@@ -72,7 +72,12 @@ export function createChatChannel(deps: ChatChannelDeps) {
 	const frame = (m: Message, session: LinkSession): void => {
 		if (Object.keys(m).some(k => k !== 't' && k !== 'line' && k !== 'more') || typeof m.line !== 'string' || (m.more !== undefined && m.more !== true)) throw new ProtocolError('bad chat');
 		const t = tunnels.get(session.device);
-		if (!t) throw new ProtocolError('chat without chat.open');
+		// The tunnel may have closed while this frame was on its way (the ui has not seen chat.closed yet): not a
+		// protocol error, else a resume would send it again and close the link for ever.
+		if (!t) {
+			if (m.more !== true) session.send({t: 'chat.closed', reason: 'no chat is open on this connection'});
+			return;
+		}
 		t.fromUi += m.line;
 		if (t.fromUi.length > MAX_LINE) {
 			close(session.device, 'a chat frame over 4 MiB');

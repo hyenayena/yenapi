@@ -74,6 +74,8 @@ Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: th
 - ui → api `{"t":"chat.open"}` opens the tunnel (a second one replaces the first); the ui then sends the chat's own `hello`. `{"t":"chat.close"}` ends it.
 - Both ways `{"t":"chat","line","more"?:true}`: one frame without its newline, in pieces of at most 48 KiB, `more` on every piece but the last. A frame is at most 4 MiB.
 - api → ui `{"t":"chat.closed","reason"?}`: the chat host closed the connection, or a fresh link session ended the tunnel; the ui opens it again and gets the chat's snapshot.
+- The ui opens with an empty `provider`: the chat host takes the open chat's provider, else the one in the Chat settings (chat 0.7.40). A `chat` frame that arrives after its tunnel closed is answered with `chat.closed`, not a protocol error (a resume may send it again).
+- The assistant's console tools (`run` frames of the chat host) are answered `off` by the ui for now: they would run as the user, not as the assistant.
 
 ### catalog
 - ui → api `{"t":"catalog","id"}`; api → ui `{"t":"catalog.list","id","commands":[…],"more"?:true}`, in parts of at most 48 KiB, `more` on every part but the last. A command is core's catalogue entry as JSON: `name`, `description`, `usage`?, `agent`, `subs`, `args`, `options`, `notes`; never handlers. Dynamic completion (a command's own `complete`) is not carried yet.

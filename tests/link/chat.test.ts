@@ -82,11 +82,18 @@ test('the chat host closing the socket tells the ui; a new session or chat.close
 	await until(() => s.conns[1]!.destroyed || s.conns[1]!.readableEnded);
 });
 
-test('a frame without chat.open, a newline inside a frame or a stray key is a protocol error', async () => {
+test('a newline inside a frame or a stray key is a protocol error', async () => {
 	const s = await setup();
-	assert.throws(() => s.ch.handlers.chat!({t: 'chat', line: '{}'}, s.session), ProtocolError);
 	s.ch.handlers['chat.open']!({t: 'chat.open'}, s.session);
 	assert.throws(() => s.ch.handlers.chat!({t: 'chat', line: '{}\n{}'}, s.session), /newline/);
 	assert.throws(() => s.ch.handlers.chat!({t: 'chat', line: '{}', x: 1}, s.session), ProtocolError);
 	assert.throws(() => s.ch.handlers['chat.open']!({t: 'chat.open', x: 1}, s.session), ProtocolError);
+});
+
+test('a chat frame after the tunnel closed is answered with chat.closed, not a protocol error (a resume sends it again)', async () => {
+	const s = await setup();
+	s.ch.handlers.chat!({t: 'chat', line: '{"t":"send"', more: true}, s.session);
+	assert.deepEqual(s.sent, [], 'a middle piece: nothing yet');
+	s.ch.handlers.chat!({t: 'chat', line: '{"t":"interrupt"}'}, s.session);
+	assert.deepEqual(s.sent, [{t: 'chat.closed', reason: 'no chat is open on this connection'}]);
 });
