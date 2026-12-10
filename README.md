@@ -24,7 +24,7 @@ The installer checks git, Docker and Compose, asks for your projects folder (def
 - **This computer** (the default, also without a terminal): nothing more to set.
 - **A server** reached over the internet through a reverse proxy (Caddy, nginx, a Cloudflare Tunnel): it asks for the public address, whether Cloudflare proxies the domain and the proxy's Docker network, and writes them to `.env` (mode 0600; a value already there is kept): the web port (8080) only on `127.0.0.1`, or, on the proxy's network, not published at all. At the end it prints the proxy setup (a Caddy block with HSTS) and the next steps.
 
-Each answer can be preset, for an install without questions: `YENA_INSTALL_MODE=local|server`, `YENA_WEB_URL` (implies server), `YENA_WEB_PROXY=cloudflare`, `YENA_PROXY_NETWORK=<network>`, `YENA_WEB_PORT`, `YENA_WEB_PROXY_FROM` (web README), `YENA_APPARMOR=unconfined|keep`, e.g.
+Each answer can be preset, for an install without questions: `YENA_INSTALL_MODE=local|server`, `YENA_WEB_URL` (implies server), `YENA_WEB_PROXY=cloudflare`, `YENA_PROXY_NETWORK=<network>`, `YENA_WEB_PORT`, `YENA_WEB_PROXY_FROM` (§ Web server below), `YENA_APPARMOR=unconfined|keep`, e.g.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/hyenayena/yenapi/main/install.sh | YENA_WORKPLACE=/srv YENA_WEB_URL=https://yena.example.com YENA_WEB_PROXY=cloudflare YENA_PROXY_NETWORK=edge sh
@@ -45,6 +45,18 @@ cd yenapi
 The checkout folder must be named `yenapi`. Its parent folder is mounted as `/workplace` (your projects); set `YENA_WORKPLACE=<dir>` to mount another folder. App data (settings, chat history, encrypted credentials) lives in `./.yenapi`, outside the image.
 
 yenapi has no window of its own: the terminal UI is the yena app (its connection to yenapi is being built). The container runs the yenapi service (`bin/serve`, restarted by itself and by Docker after a reboot): the web server, the doers' connections, the scheduler and the chat live there. `./yenapi` (or `./yenapi status`) shows whether the container and the service run and the address; `./yenapi logs` shows the service's output; `./yenapi restart` restarts it.
+
+## Web server
+The yenapi service runs one web server; it serves the ui link (`/ui`, the host's own), the modules' WebSocket endpoints (`/doer`, `/pin`) and module pages (through the `web` module, behind a sign-in). It listens only in the service, never in a console one-shot. Modules reach it as `host.server` (`src/api.ts`, `ModuleServer`): `registerUpgrade` only under their own name, `handleRequests` for one module (web), `status`, `baseUrl`, and the proxy-aware `clientAddress` and `viaHttps`.
+
+| Variable | Meaning |
+|---|---|
+| `YENA_WEB_PORT` | Port, 1 to 65535 (default 80). Set it before `./yenapi rebuild`: compose publishes the same port. An invalid value leaves the server off with a warning in `./yenapi logs` and in `web status`. |
+| `YENA_WEB_URL` | The address uis, doers and people reach yenapi at, e.g. `https://yena.example.com` behind a Cloudflare Tunnel; only `http(s)://<host>[:port]`. Links and `web status` use it instead of `http://127.0.0.1`. |
+| `YENA_WEB_PROXY` | `cloudflare` when yenapi sits behind a Cloudflare Tunnel: on a connection from this machine or a private network the client address comes from `CF-Connecting-IP` (rate limits, doer blocks) and `X-Forwarded-Proto: https` counts as HTTPS. A direct client from a public address cannot forge either. Unset: the socket's peer, never a header. |
+| `YENA_WEB_PROXY_FROM` | Only these addresses are the proxy: IPs or IPv4 CIDRs, comma-separated (e.g. `172.30.0.0/29`). Unset: any private address counts, so another container on the proxy's network could forge the headers. Needs `YENA_WEB_PROXY`. |
+
+When the port is busy the server retries every 30 s. Limits: 64 connections, 64 headers, 100 requests per connection, a request within 15 s.
 
 `./yenapi help` lists the script's commands. Any other word runs one console line on the server, e.g. `./yenapi mod list` (`./yenapi console help` for the console's own help).
 
