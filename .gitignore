@@ -1,0 +1,24 @@
+node_modules/
+.yena/
+dist/
+.idea/
+*.log
+modules/
+.env
+# This machine's own compose settings (the installer may write one)
+compose.override.yaml
+
+# Claude Code's Bash sandbox shows these as placeholders in the folder it runs from
+.claude/
+.mcp.json
+.vscode
+.bashrc
+.bash_profile
+.zshrc
+.zprofile
+.profile
+.gitconfig
+.gitmodules
+.ripgreprc
+CLAUDE.md
+CLAUDE.local.md

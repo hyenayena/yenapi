@@ -1,0 +1,40 @@
+#!/bin/sh
+# The container's main process (compose.yaml command): the yena service, which holds what every window shares
+# (the web server, the doers' connections, the scheduler) and runs their commands for the windows (src/service.ts).
+# It is started again when it ends: at once after a restart a window asked for (status 75), else after a pause that
+# grows while it keeps failing. YENA_SERVE=off keeps the old way: the container only waits and each ./yena runs it all.
+if [ "${YENA_SERVE:-on}" = off ]; then
+	exec sleep infinity
+fi
+
+child=''
+stop() {
+	[ -z "$child" ] || kill -TERM "$child" 2>/dev/null
+	[ -z "$child" ] || wait "$child" 2>/dev/null
+	exit 0
+}
+trap stop TERM INT HUP
+
+delay=2
+while :; do
+	started=$(date +%s)
+	node /app/dist/cli.js --serve &
+	child=$!
+	status=0
+	wait "$child" || status=$?
+	child=''
+	if [ "$status" -eq 75 ]; then
+		printf '%s\n' 'yena service: starting again' >&2
+		continue
+	fi
+	if [ $(($(date +%s) - started)) -ge 60 ]; then
+		delay=2
+	elif [ "$delay" -lt 60 ]; then
+		delay=$((delay * 2))
+	fi
+	printf 'yena service ended (status %s); starting again in %ss\n' "$status" "$delay" >&2
+	sleep "$delay" &
+	child=$!
+	wait "$child" || true
+	child=''
+done

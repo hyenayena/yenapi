@@ -1,0 +1,88 @@
+services:
+  # Hands the data, the stage and the checkout to the user yena runs as (left from runs as root), then exits.
+  owner:
+    image: yena
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["sh", "/app/bin/own"]
+    environment:
+      - YENA_UID=${YENA_UID:-0}
+      - YENA_GID=${YENA_GID:-0}
+    volumes:
+      - ./.yena:/data
+      - .:/workplace/yena
+      - stage:/stage
+  app:
+    build:
+      context: .
+      # The image's yena user gets this uid and gid: ssh and git need the user to exist.
+      args:
+        YENA_UID: ${YENA_UID:-0}
+        YENA_GID: ${YENA_GID:-0}
+    image: yena
+    # The yena script sets these to the user running it (YENA_UID, YENA_GID in .env to choose another).
+    user: "${YENA_UID:-0}:${YENA_GID:-0}"
+    depends_on:
+      owner:
+        condition: service_completed_successfully
+    container_name: yena
+    working_dir: /app
+    # /app is the image: even root cannot change it. Writable places are the mounts and tmpfs below.
+    read_only: true
+    # Docker's default seccomp profile plus user namespaces for bubblewrap, the chat's Bash sandbox (SEC-12).
+    # The path is relative to this folder: the yena script runs compose from here.
+    security_opt:
+      - seccomp=./seccomp.json
+      # No process gains privileges through setuid files or file capabilities.
+      - no-new-privileges:true
+    # Raw sockets (spoofing on the Docker network), device nodes and audit writes are never needed. SETFCAP stays:
+    # bubblewrap needs it to map its user namespace.
+    cap_drop:
+      - NET_RAW
+      - MKNOD
+      - AUDIT_WRITE
+    volumes:
+      - ./.yena:/data
+      # Default: the folder holding this checkout, with the other projects next to it.
+      - ${YENA_WORKPLACE:-..}:/workplace
+      - .:/workplace/yena
+      # The data (secrets included) is reachable only at /data, never through the checkout.
+      - type: tmpfs
+        target: /workplace/yena/.yena
+      - stage:/stage
+    tmpfs:
+      # Docker mounts tmpfs noexec by default; tests and tools run scripts they write here.
+      - /tmp:mode=1777,exec
+      # The user's home: npm cache, Claude CLI cache, cargo; nothing there has to survive a restart.
+      - /home/yena:mode=0700,uid=${YENA_UID:-0},gid=${YENA_GID:-0}
+    # The yena service (bin/serve): the web server, the doers and the scheduler, shared by every ./yena window.
+    # YENA_SERVE=off in .env: the container only waits, and each ./yena window runs everything itself.
+    command: ["sh", "/app/bin/serve"]
+    init: true
+    # Up again after a crash of the container or a restart of the machine (not after ./yena down).
+    restart: unless-stopped
+    # One port for the web module's server: module pages (behind a sign-in: web link) and WebSocket endpoints such as
+    # /doer (Noise-encrypted, its own authentication; architecture/doer.md). Every interface by default so doers on other
+    # machines reach it; YENA_WEB_BIND=127.0.0.1 keeps it on this machine.
+    ports:
+      - "${YENA_WEB_BIND:-0.0.0.0}:${YENA_WEB_PORT:-80}:${YENA_WEB_PORT:-80}"
+    environment:
+      - TERM=xterm-256color
+      - HOME=/home/yena
+      - YENA_DATA=/data
+      - YENA_SERVE
+      - YENA_WEB_PORT=${YENA_WEB_PORT:-80}
+      # cloudflare behind a Cloudflare Tunnel: the client address and HTTPS come from its headers (web README).
+      - YENA_WEB_PROXY
+      # The proxy's own addresses (IPs or IPv4 CIDRs): only they may set the client address and HTTPS.
+      - YENA_WEB_PROXY_FROM
+      # The public address links point to, e.g. https://yena.example.com (web README).
+      - YENA_WEB_URL
+      - ANTHROPIC_API_KEY
+      - CLAUDE_CODE_OAUTH_TOKEN
+
+volumes:
+  stage:

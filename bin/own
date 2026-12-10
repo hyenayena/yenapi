@@ -1,0 +1,19 @@
+#!/bin/sh
+# compose.yaml's owner service, as root before the app starts: what yena made while it ran as root (the data, the
+# stage, node_modules and builds in the checkout) goes to the user it runs as now. Only what someone else owns is
+# touched, so after the first start this only looks. The other projects in the workplace are left alone.
+set -eu
+uid=${YENA_UID:-0}
+gid=${YENA_GID:-0}
+[ "$uid" = 0 ] && exit 0
+if ! awk -F: -v id="$uid" '$3 == id {found = 1} END {exit !found}' /etc/passwd; then
+	printf 'yena: the image has no user %s (it was built for another one). Run ./yena build, then ./yena rebuild.\n' "$uid" >&2
+	exit 1
+fi
+for dir in /data /stage /workplace/yena; do
+	[ -d "$dir" ] || continue
+	# -xdev: never into another mount.
+	# A file system that keeps no owners (Docker Desktop's shares on a Mac) refuses chown: that is no reason not to start.
+	find "$dir" -xdev \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} + ||
+		printf 'yena: some files in %s could not be given to user %s\n' "$dir" "$uid" >&2
+done
