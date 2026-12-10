@@ -5,7 +5,7 @@ import {MANIFEST_FILE} from './manifest.js';
 import {pathProblem, readRegularFile, sizeText} from './module-data.js';
 import {run} from './run.js';
 
-const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '.venv', '.yena']);
+const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '.venv', '.yenapi']);
 const SECRET_NAMES = new Set(['.env', '.envrc', '.netrc', '.npmrc', '.pgpass']);
 const ENV_VARIANT = /^\.env[._-]/;
 const ENV_TEMPLATE = /^\.env(\.[^.]+)*\.(example|sample|template|dist)$/;

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {after, test} from 'node:test';
 import type {Logger} from '../src/api.js';
 import {createEventBus} from '../src/events.js';
-import {CHECK_EVERY_MS, newer, newerVersion, NOTICE_TOPIC, readableUrl, readReport, startUpdateCheck, stillOpen, updateNotice, yenaBehind} from '../src/updates.js';
+import {CHECK_EVERY_MS, newer, newerVersion, NOTICE_TOPIC, readableUrl, readReport, startUpdateCheck, stillOpen, updateNotice, yenapiBehind} from '../src/updates.js';
 
 const noopLog: Logger = {error() {}, warn() {}, info() {}, debug() {}, addRedactor() {}, child: () => noopLog};
 const tmp = mkdtempSync(path.join(tmpdir(), 'yena-updates-'));
@@ -39,31 +39,31 @@ const commit = (dir: string, text: string) => {
 
 test('a checkout level with its upstream, or ahead of it, has no update; one behind has', async () => {
 	const {mine, other} = repos('behind');
-	assert.equal(await yenaBehind(mine), undefined, 'level');
+	assert.equal(await yenapiBehind(mine), undefined, 'level');
 	commit(mine, 'local');
-	assert.equal(await yenaBehind(mine), undefined, 'ahead: only unpushed commits');
+	assert.equal(await yenapiBehind(mine), undefined, 'ahead: only unpushed commits');
 	commit(other, 'upstream');
 	git(other, 'push', '-q', 'origin', 'HEAD:main');
-	const behind = await yenaBehind(mine);
+	const behind = await yenapiBehind(mine);
 	assert.equal(behind?.branch, 'origin/main', 'the new commit is unknown here');
 	assert.match(behind?.sha ?? '', /^[0-9a-f]{40}$/);
 	git(mine, 'fetch', '-q');
-	assert.equal((await yenaBehind(mine))?.branch, 'origin/main', 'fetched but not merged is still behind');
+	assert.equal((await yenapiBehind(mine))?.branch, 'origin/main', 'fetched but not merged is still behind');
 	git(mine, 'pull', '-q', '--rebase');
-	assert.equal(await yenaBehind(mine), undefined, 'pulled');
-	assert.equal((await stillOpen({v: 1, checkedAt: 0, yena: behind!, modules: [], failed: 0}, {checkouts: [mine], modules: async () => []})).yena, undefined, 'a cached offer goes once pulled');
+	assert.equal(await yenapiBehind(mine), undefined, 'pulled');
+	assert.equal((await stillOpen({v: 1, checkedAt: 0, yenapi: behind!, modules: [], failed: 0}, {checkouts: [mine], modules: async () => []})).yenapi, undefined, 'a cached offer goes once pulled');
 });
 
 test('a checkout without an upstream is not checked', async () => {
 	const dir = path.join(tmp, 'lonely');
 	execFileSync('mkdir', ['-p', dir]);
 	git(dir, 'init', '-q');
-	await assert.rejects(yenaBehind(dir));
+	await assert.rejects(yenapiBehind(dir));
 });
 
 test('GitHub ssh remotes are read over https; others stay as they are', () => {
-	assert.equal(readableUrl('git@github.com:hyenayena/yena.git'), 'https://github.com/hyenayena/yena.git');
-	assert.equal(readableUrl('git@github.com:hyenayena/yena'), 'https://github.com/hyenayena/yena.git');
+	assert.equal(readableUrl('git@github.com:hyenayena/yenapi.git'), 'https://github.com/hyenayena/yenapi.git');
+	assert.equal(readableUrl('git@github.com:hyenayena/yenapi'), 'https://github.com/hyenayena/yenapi.git');
 	assert.equal(readableUrl('ssh://git@github.com/a/b.git'), 'https://github.com/a/b.git');
 	assert.equal(readableUrl('https://gitlab.com/a/b.git'), 'https://gitlab.com/a/b.git');
 	assert.equal(readableUrl('git@gitlab.com:a/b.git'), 'git@gitlab.com:a/b.git');
@@ -78,9 +78,9 @@ test('versions compare as numbers', () => {
 
 test('the notice names what is new and the command that updates it', () => {
 	assert.equal(updateNotice({v: 1, checkedAt: 0, modules: [], failed: 2}), undefined);
-	const n = updateNotice({v: 1, checkedAt: 0, yena: {branch: 'origin/develop'}, modules: [{name: 'web', from: '0.3.1', to: '0.4.0'}, {name: 'doer', from: '0.6.1', to: '0.7.0'}], failed: 0});
-	assert.equal(n?.text, 'Updates: yena (new commits on origin/develop); web 0.3.1 → 0.4.0, doer 0.6.1 → 0.7.0');
-	assert.equal(n?.detail, 'Run update to install them (yena restarts; update --check only lists them)');
+	const n = updateNotice({v: 1, checkedAt: 0, yenapi: {branch: 'origin/develop'}, modules: [{name: 'web', from: '0.3.1', to: '0.4.0'}, {name: 'doer', from: '0.6.1', to: '0.7.0'}], failed: 0});
+	assert.equal(n?.text, 'Updates: yenapi (new commits on origin/develop); web 0.3.1 → 0.4.0, doer 0.6.1 → 0.7.0');
+	assert.equal(n?.detail, 'Run update to install them (yenapi restarts; update --check only lists them)');
 });
 
 test('a fresh cached report is shown at once and not checked again; off checks nothing', async () => {
@@ -114,10 +114,10 @@ test('an old report is checked again in the background, cached, and a notice is 
 	events.on(NOTICE_TOPIC, p => notices.push(p));
 	assert.equal(await startUpdateCheck({stateDir, checkouts: [mine], events, log: noopLog, now: () => now, delayMs: 0, modules: async () => []}), undefined);
 	for (let i = 0; i < 200 && notices.length === 0; i++) await new Promise(r => setTimeout(r, 25));
-	assert.match((notices[0] as {text: string}).text, /yena \(new commits on origin\/main\)/);
+	assert.match((notices[0] as {text: string}).text, /yenapi \(new commits on origin\/main\)/);
 	const saved = await readReport(stateDir);
 	assert.equal(saved?.checkedAt, now);
-	assert.equal(saved?.yena?.branch, 'origin/main');
+	assert.equal(saved?.yenapi?.branch, 'origin/main');
 });
 
 test('a damaged report reads as none', async () => {

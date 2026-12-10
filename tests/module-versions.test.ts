@@ -24,7 +24,7 @@ test('every installed module satisfies the ranges its dependents declare (a rele
 });
 
 test('the lock records the installed versions, and the locked versions satisfy the ranges', {skip}, () => {
-	const lockFile = path.join(root, 'yena-modules.json');
+	const lockFile = path.join(root, 'yenapi-modules.json');
 	if (!existsSync(lockFile)) return;
 	const lock = (JSON.parse(readFileSync(lockFile, 'utf8')) as {modules?: Record<string, {version: string}>}).modules ?? {};
 	const byName = new Map(installed.map(m => [m.name, m]));

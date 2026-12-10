@@ -22,8 +22,8 @@ const GIT_TIMEOUT_MS = 20_000;
 const MAX_MODULES = 64;
 
 export type ModuleUpdate = {name: string; from: string; to: string};
-export type YenaUpdate = {branch: string; sha?: string};
-export type UpdateReport = {v: 1; checkedAt: number; yena?: YenaUpdate; modules: ModuleUpdate[]; failed: number};
+export type YenapiUpdate = {branch: string; sha?: string};
+export type UpdateReport = {v: 1; checkedAt: number; yenapi?: YenapiUpdate; modules: ModuleUpdate[]; failed: number};
 
 type Git = (args: string[], opts?: {cwd?: string; env?: Record<string, string>}) => Promise<string>;
 
@@ -50,7 +50,7 @@ export function readableUrl(url: string): string {
  * Is the checkout behind its upstream branch? Read-only: ls-remote for the branch's commit, then whether this
  * checkout already has it in its history (a commit it does not have at all is new upstream).
  */
-export async function yenaBehind(dir: string, git: Git = realGit): Promise<YenaUpdate | undefined> {
+export async function yenapiBehind(dir: string, git: Git = realGit): Promise<YenapiUpdate | undefined> {
 	const g = (args: string[]) => git(['-c', `safe.directory=${dir}`, '-C', dir, ...args]);
 	const upstream = (await g(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])).trim();
 	const cut = upstream.indexOf('/');
@@ -90,7 +90,7 @@ export async function newerVersion(entry: LockInfo, installed: string, git: Git 
 		if (head === entry.commit) return undefined;
 	}
 	// A temp folder, not the modules folder: /app is read-only in image mode, and nothing installed is touched.
-	const probe = await mkdtemp(path.join(tmpdir(), 'yena-update-check-'));
+	const probe = await mkdtemp(path.join(tmpdir(), 'yenapi-update-check-'));
 	try {
 		await git(['init', '-q'], {cwd: probe});
 		await git(['fetch', '-q', '--depth', '1', src.url, ref], {cwd: probe, ...(env && {env})});
@@ -119,14 +119,14 @@ async function installedWithSources(): Promise<InstalledModule[]> {
 export async function checkUpdates(deps: CheckDeps): Promise<UpdateReport> {
 	const git = deps.git ?? realGit;
 	let failed = 0;
-	let yena: YenaUpdate | undefined;
+	let yenapi: YenapiUpdate | undefined;
 	const checkout = deps.checkouts.find(d => existsSync(path.join(d, '.git')));
 	if (checkout) {
 		try {
-			yena = await yenaBehind(checkout, git);
+			yenapi = await yenapiBehind(checkout, git);
 		} catch (err) {
 			failed++;
-			deps.log.info('update check failed', {what: 'yena', err});
+			deps.log.info('update check failed', {what: 'yenapi', err});
 		}
 	}
 	const modules: ModuleUpdate[] = [];
@@ -139,7 +139,7 @@ export async function checkUpdates(deps: CheckDeps): Promise<UpdateReport> {
 			deps.log.info('update check failed', {what: 'module', module: m.name, err});
 		}
 	}
-	return {v: 1, checkedAt: (deps.now ?? Date.now)(), ...(yena && {yena}), modules, failed};
+	return {v: 1, checkedAt: (deps.now ?? Date.now)(), ...(yenapi && {yenapi}), modules, failed};
 }
 
 export async function readReport(stateDir: string): Promise<UpdateReport | undefined> {
@@ -149,9 +149,9 @@ export async function readReport(stateDir: string): Promise<UpdateReport | undef
 		const modules = r.modules.filter(
 			(m): m is ModuleUpdate => typeof m?.name === 'string' && typeof m.from === 'string' && typeof m.to === 'string',
 		);
-		const sha = typeof r.yena?.sha === 'string' && /^[0-9a-f]{40}$/.test(r.yena.sha) ? r.yena.sha : undefined;
-		const yena = typeof r.yena?.branch === 'string' ? {branch: r.yena.branch, ...(sha && {sha})} : undefined;
-		return {v: 1, checkedAt: r.checkedAt, ...(yena && {yena}), modules, failed: r.failed};
+		const sha = typeof r.yenapi?.sha === 'string' && /^[0-9a-f]{40}$/.test(r.yenapi.sha) ? r.yenapi.sha : undefined;
+		const yenapi = typeof r.yenapi?.branch === 'string' ? {branch: r.yenapi.branch, ...(sha && {sha})} : undefined;
+		return {v: 1, checkedAt: r.checkedAt, ...(yenapi && {yenapi}), modules, failed: r.failed};
 	} catch {
 		return undefined;
 	}
@@ -168,18 +168,18 @@ export async function writeReport(stateDir: string, r: UpdateReport): Promise<vo
 /** What to tell the user, or nothing when everything is current. */
 export function updateNotice(r: UpdateReport): StartupAlert | undefined {
 	const parts: string[] = [];
-	if (r.yena) parts.push(`yena (new commits on ${r.yena.branch})`);
+	if (r.yenapi) parts.push(`yenapi (new commits on ${r.yenapi.branch})`);
 	if (r.modules.length > 0) parts.push(r.modules.map(m => `${m.name} ${m.from} → ${m.to}`).join(', '));
 	if (parts.length === 0) return undefined;
-	return {text: `Updates: ${parts.join('; ')}`, detail: 'Run update to install them (yena restarts; update --check only lists them)'};
+	return {text: `Updates: ${parts.join('; ')}`, detail: 'Run update to install them (yenapi restarts; update --check only lists them)'};
 }
 
 /** A cached report minus what was updated since (pulled commits, modules at the offered version); no network. */
 export async function stillOpen(r: UpdateReport, deps: {checkouts: string[]; git?: Git; modules?: CheckDeps['modules']}): Promise<UpdateReport> {
 	const git = deps.git ?? realGit;
-	let yena = r.yena;
+	let yenapi = r.yenapi;
 	const checkout = deps.checkouts.find(d => existsSync(path.join(d, '.git')));
-	if (yena?.sha && checkout && (await contains(checkout, yena.sha, git).catch(() => false))) yena = undefined;
+	if (yenapi?.sha && checkout && (await contains(checkout, yenapi.sha, git).catch(() => false))) yenapi = undefined;
 	let installed: Map<string, string> | undefined;
 	try {
 		installed = new Map((await (deps.modules ?? installedWithSources)()).map(m => [m.name, m.version]));
@@ -187,7 +187,7 @@ export async function stillOpen(r: UpdateReport, deps: {checkouts: string[]; git
 		installed = undefined;
 	}
 	const modules = installed === undefined ? r.modules : r.modules.filter(m => !installed.has(m.name) || newer(m.to, installed.get(m.name) as string));
-	return {v: 1, checkedAt: r.checkedAt, ...(yena && {yena}), modules, failed: r.failed};
+	return {v: 1, checkedAt: r.checkedAt, ...(yenapi && {yenapi}), modules, failed: r.failed};
 }
 
 export type StartDeps = {
@@ -216,7 +216,7 @@ export async function startUpdateCheck(deps: StartDeps): Promise<StartupAlert | 
 			try {
 				const r = await checkUpdates({checkouts: deps.checkouts, log: deps.log, now, ...(deps.git && {git: deps.git}), ...(deps.modules && {modules: deps.modules})});
 				await writeReport(deps.stateDir, r);
-				deps.log.info('update check done', {yena: r.yena !== undefined, modules: r.modules.length, failed: r.failed});
+				deps.log.info('update check done', {yenapi: r.yenapi !== undefined, modules: r.modules.length, failed: r.failed});
 				const notice = updateNotice(r);
 				if (notice) deps.events.emit(NOTICE_TOPIC, notice);
 			} catch (err) {

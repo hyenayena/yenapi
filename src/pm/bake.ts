@@ -12,8 +12,8 @@ export type ImageRecord = {
 	modules: {name: string; version: string; from: 'local' | 'lock'; source?: string; commit?: string}[];
 };
 
-export const IMAGE_RECORD = 'yena-image.json';
-const LOCK_FILE = 'yena-modules.json';
+export const IMAGE_RECORD = 'yenapi-image.json';
+const LOCK_FILE = 'yenapi-modules.json';
 
 const subdirs = async (dir: string): Promise<string[]> =>
 	(await readdir(dir, {withFileTypes: true}).catch(() => []))

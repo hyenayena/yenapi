@@ -8,7 +8,7 @@ import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
 const script = fileURLToPath(new URL('../install.sh', import.meta.url));
-const MARK = '# yena launcher, written by the yena installer (install.sh)';
+const MARK = '# yenapi launcher, written by the yenapi installer (install.sh)';
 const ESC = String.fromCharCode(27);
 
 const YENA_STUB = `#!/bin/sh
@@ -39,9 +39,9 @@ if [ "$1" = clone ]; then
 	mkdir -p "$3/.git" "$3/src"
 	: > "$3/src/cli.ts"
 	: > "$3/compose.yaml"
-	cat > "$3/yena" <<'INNER'
+	cat > "$3/yenapi" <<'INNER'
 ${YENA_STUB}INNER
-	chmod 755 "$3/yena"
+	chmod 755 "$3/yenapi"
 	exit 0
 fi
 if [ "$1" = -C ]; then
@@ -67,7 +67,7 @@ async function makeFixture() {
 	await chmod(path.join(bin, 'docker'), 0o755);
 	await chmod(path.join(gitOnly, 'git'), 0o755);
 	await writeFile(log, '');
-	return {root, home, bin, gitOnly, log, work: path.join(root, 'Proj'), target: path.join(root, 'Proj', 'yena')};
+	return {root, home, bin, gitOnly, log, work: path.join(root, 'Proj'), target: path.join(root, 'Proj', 'yenapi')};
 }
 
 type Fixture = Awaited<ReturnType<typeof makeFixture>>;
@@ -104,12 +104,12 @@ async function makeCheckout(dir: string) {
 	await mkdir(path.join(dir, 'src'));
 	await writeFile(path.join(dir, 'src', 'cli.ts'), '');
 	await writeFile(path.join(dir, 'compose.yaml'), '');
-	await writeFile(path.join(dir, 'yena'), YENA_STUB, {mode: 0o755});
-	await chmod(path.join(dir, 'yena'), 0o755);
+	await writeFile(path.join(dir, 'yenapi'), YENA_STUB, {mode: 0o755});
+	await chmod(path.join(dir, 'yenapi'), 0o755);
 }
 
-const launcherOf = (fx: Fixture) => path.join(fx.home, '.local', 'bin', 'yena');
-const URL_ = 'https://github.com/hyenayena/yena.git';
+const launcherOf = (fx: Fixture) => path.join(fx.home, '.local', 'bin', 'yenapi');
+const URL_ = 'https://github.com/hyenayena/yenapi.git';
 
 test('the installer passes a POSIX sh syntax check', () => {
 	const r = spawnSync('/bin/sh', ['-n', script], {encoding: 'utf8'});
@@ -119,7 +119,7 @@ test('the installer passes a POSIX sh syntax check', () => {
 test('a fresh install clones, builds, writes a launcher that forwards its arguments', async () => {
 	const fx = await makeFixture();
 	fx.work = path.join(fx.root, "my 'proj dir", 'new');
-	fx.target = path.join(fx.work, 'yena');
+	fx.target = path.join(fx.work, 'yenapi');
 	const r = run(fx);
 	assert.equal(r.status, 0, r.out);
 	assert.deepEqual(await lines(fx), [
@@ -143,8 +143,8 @@ test('a tilde in YENA_WORKPLACE expands to HOME', async () => {
 	const fx = await makeFixture();
 	const r = run(fx, {YENA_WORKPLACE: '~/P'});
 	assert.equal(r.status, 0, r.out);
-	assert.ok(existsSync(path.join(fx.home, 'P', 'yena', '.git')));
-	assert.ok(gitLines(await lines(fx)).includes(`git clone ${URL_} ${path.join(fx.home, 'P', 'yena')}`));
+	assert.ok(existsSync(path.join(fx.home, 'P', 'yenapi', '.git')));
+	assert.ok(gitLines(await lines(fx)).includes(`git clone ${URL_} ${path.join(fx.home, 'P', 'yenapi')}`));
 });
 
 for (const kind of ['home', 'home/.', 'root']) {
@@ -198,7 +198,7 @@ test('a folder that is not a checkout is left untouched', async () => {
 	await writeFile(path.join(fx.target, 'notes.txt'), 'mine');
 	const r = run(fx);
 	assert.equal(r.status, 1);
-	assert.match(r.stderr, /not a yena checkout/);
+	assert.match(r.stderr, /not a yenapi checkout/);
 	assert.deepEqual(await readdir(fx.target), ['notes.txt']);
 	const all = await lines(fx);
 	assert.ok(!hasGit(all));
@@ -221,8 +221,8 @@ test('a foreign launcher is kept with a warning; an installer launcher is replac
 	const second = run(fy);
 	assert.equal(second.status, 0, second.out);
 	const text = await readFile(launcherOf(fy), 'utf8');
-	assert.ok(text.includes(path.join(fy.root, 'Other', 'yena')));
-	assert.ok(!text.includes(path.join(fy.root, 'Proj', 'yena')));
+	assert.ok(text.includes(path.join(fy.root, 'Other', 'yenapi')));
+	assert.ok(!text.includes(path.join(fy.root, 'Proj', 'yenapi')));
 });
 
 test('the PATH hint appears only when ~/.local/bin is not on PATH', async () => {
@@ -259,7 +259,7 @@ test('without a terminal or YENA_WORKPLACE the default folder is used', {skip: s
 	const fx = await makeFixture();
 	const r = run(fx, {YENA_WORKPLACE: undefined}, {file: setsid, argv: ['/bin/sh', script]});
 	assert.equal(r.status, 0, r.out);
-	assert.ok(existsSync(path.join(fx.home, 'Projects', 'yena', '.git')));
+	assert.ok(existsSync(path.join(fx.home, 'Projects', 'yenapi', '.git')));
 });
 
 test('output on a pipe has no escape bytes', async () => {
@@ -316,7 +316,7 @@ test('a server install writes its settings to a private .env, joins the proxy ne
 	assert.match(override, /networks:\n      - default\n      - edge\n    ports: !reset \[\]/);
 	assert.match(override, /\nnetworks:\n  edge:\n    name: edge\n    external: true\n/);
 	assert.doesNotMatch(override, /apparmor/);
-	assert.match(r.stdout, /yena\.example\.com \{\n.*Strict-Transport-Security.*\n\s+reverse_proxy yena:8080/);
+	assert.match(r.stdout, /yena\.example\.com \{\n.*Strict-Transport-Security.*\n\s+reverse_proxy yenapi:8080/);
 	assert.match(r.stdout, /YENA_WEB_PROXY_FROM/, 'warns that neighbours on the network could forge the headers');
 	assert.match(r.stdout, /web link/);
 });

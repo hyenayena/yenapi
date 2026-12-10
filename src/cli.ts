@@ -140,7 +140,7 @@ const logOptions = {logger, stateDir, writable: process.env.YENA_DATA !== undefi
 // Set once the app knows how it was started (relaunch) and where its checkout is (build info).
 let appReload: (() => void) | undefined;
 let appUpdate: (() => void) | undefined;
-let checkoutsNow: string[] = [root, '/workplace/yena'];
+let checkoutsNow: string[] = [root, '/workplace/yenapi'];
 const hostCommands = [
 	// After a change the service starts again with the new modules (the window keeps its own until reload).
 	restartingServiceAfterChange(modCommand, () => service),
@@ -148,7 +148,7 @@ const hostCommands = [
 		stateDir,
 		checkouts: () => checkoutsNow,
 		log: logger.child('updates'),
-		restarts: () => ({...(appUpdate && {updateYena: appUpdate}), ...(appReload && {reload: appReload})}),
+		restarts: () => ({...(appUpdate && {updateYenapi: appUpdate}), ...(appReload && {reload: appReload})}),
 	}),
 	await createModeCommand({stateDir, codeRoot: root, writable: logOptions.writable, extraSettings: () => [logLevelSetting(logOptions)]}),
 	createLogCommand(logOptions),
@@ -242,7 +242,7 @@ async function main() {
 		console.warn(`Warning: the ${RULES_MODULE} module is not loaded, so the modules that need it are off and no module data can be exported; run: mod install ${RULES_MODULE}`);
 	}
 	// The checkout the user updates on the host: the dev working copy, the root in dev mode, or the container's copy.
-	const checkouts = [build.root?.workCopy, root, '/workplace/yena'].filter((d): d is string => typeof d === 'string');
+	const checkouts = [build.root?.workCopy, root, '/workplace/yenapi'].filter((d): d is string => typeof d === 'string');
 	checkoutsNow = checkouts;
 	const updates = await startUpdateCheck({stateDir, checkouts, events, log: logger.child('updates')}).catch(() => undefined);
 	if (updates) alerts.push(updates);

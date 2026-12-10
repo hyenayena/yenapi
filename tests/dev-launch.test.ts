@@ -5,13 +5,13 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {clearDevFailure, devLaunchTarget, readDevFailure, writeDevFailure} from '../src/dev-launch.js';
 
-const dev = {mode: 'dev' as const, devRoot: '/workplace/yena'};
+const dev = {mode: 'dev' as const, devRoot: '/workplace/yenapi'};
 const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({YENA_DATA: '/data', ...extra});
 
 test('devLaunchTarget starts the dev root only from another root, with YENA_DATA, not stable, not as the child', () => {
-	assert.equal(devLaunchTarget(env(), '/app', dev), '/workplace/yena');
+	assert.equal(devLaunchTarget(env(), '/app', dev), '/workplace/yenapi');
 	assert.equal(devLaunchTarget(env(), '/app', {...dev, mode: 'image'}), undefined);
-	assert.equal(devLaunchTarget(env(), '/workplace/yena/', dev), undefined);
+	assert.equal(devLaunchTarget(env(), '/workplace/yenapi/', dev), undefined);
 	assert.equal(devLaunchTarget(env({YENA_STABLE: '1'}), '/app', dev), undefined);
 	assert.equal(devLaunchTarget(env({YENA_DEV_CHILD: '1'}), '/app', dev), undefined);
 	assert.equal(devLaunchTarget({}, '/app', dev), undefined);

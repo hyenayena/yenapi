@@ -30,12 +30,12 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install
 # The host and the local module copies (see .dockerignore). The image's /app is read-only at runtime
-# (compose.yaml read_only); it changes only with ./yena build.
+# (compose.yaml read_only); it changes only with ./yenapi build.
 COPY . .
-# dist/ for ./yena start; then modules: install scripts of the local copies, locked modules missing from
-# the context fetched over https (no keys at build time), and the record of what went in (yena-image.json).
+# dist/ for ./yenapi start; then modules: install scripts of the local copies, locked modules missing from
+# the context fetched over https (no keys at build time), and the record of what went in (yenapi-image.json).
 RUN npm run build && node --import tsx src/pm/bake.ts
-# The user everything runs as (compose.yaml user): the one who runs ./yena, so files made in the projects are theirs.
+# The user everything runs as (compose.yaml user): the one who runs ./yenapi, so files made in the projects are theirs.
 # ssh needs the uid in /etc/passwd, and the image is read-only at runtime, so it is made here; an image user with the
 # same uid (node, 1000) gives way. Last, so a build for another user reuses every layer above. 0 keeps root.
 ARG YENA_UID=0
@@ -43,7 +43,7 @@ ARG YENA_GID=0
 RUN if [ "$YENA_UID" != 0 ]; then \
 		for u in $(awk -F: -v id="$YENA_UID" '$3 == id {print $1}' /etc/passwd); do deluser "$u"; done; \
 		group=$(awk -F: -v id="$YENA_GID" '$3 == id {print $1}' /etc/group); \
-		if [ -z "$group" ]; then addgroup -g "$YENA_GID" yena && group=yena; fi; \
-		adduser -D -H -h /home/yena -s /bin/sh -u "$YENA_UID" -G "$group" yena; \
+		if [ -z "$group" ]; then addgroup -g "$YENA_GID" yenapi && group=yenapi; fi; \
+		adduser -D -H -h /home/yenapi -s /bin/sh -u "$YENA_UID" -G "$group" yenapi; \
 	fi
 CMD ["npm", "run", "dev"]

@@ -14,7 +14,7 @@ const {modListBlocks, plainBlockLines} = await import('../../src/pm/command.js')
 
 const imageDir = path.join(home, 'modules');
 const overlay = path.join(home, 'data', 'host', 'modules');
-const overlayLock = path.join(home, 'data', 'host', 'yena-modules.json');
+const overlayLock = path.join(home, 'data', 'host', 'yenapi-modules.json');
 const out: string[] = [];
 const log = (l: string) => void out.push(l);
 
@@ -37,7 +37,7 @@ test('install writes only to the overlay and its lock; the image stays untouched
 	await install([await source('extra', '0.1.0')], log);
 	assert.ok(existsSync(path.join(overlay, 'extra', 'yena.json')));
 	assert.ok(!existsSync(path.join(imageDir, 'extra')));
-	assert.ok(!existsSync(path.join(home, 'yena-modules.json')));
+	assert.ok(!existsSync(path.join(home, 'yenapi-modules.json')));
 	assert.deepEqual(Object.keys(JSON.parse(await readFile(overlayLock, 'utf8')).modules), ['extra']);
 	assert.deepEqual(await origins(), {core: 'image@1.0.0', extra: 'overlay@0.1.0'});
 });
@@ -73,7 +73,7 @@ test('list shows a row per copy with its origin', async () => {
 });
 
 test('remove: image-only modules refuse, an overlay copy goes and the image copy is used again', async () => {
-	await assert.rejects(remove(['core'], log), /core is part of the image; remove it from \/workplace\/yena and rebuild/);
+	await assert.rejects(remove(['core'], log), /core is part of the image; remove it from \/workplace\/yenapi and rebuild/);
 	await remove(['kit'], log);
 	assert.ok(out.includes('✗ kit (the image copy is used again)'));
 	assert.ok(!existsSync(path.join(overlay, 'kit')));
@@ -96,7 +96,7 @@ const head = (dir: string) => execFileSync('git', ['rev-parse', 'HEAD'], {cwd: d
 test('update of an image module: unchanged commit installs nothing, a new one lands in the overlay', async () => {
 	const repo = gitRepo('tool', '1.0.0');
 	await imageModule('tool', '1.0.0');
-	await writeFile(path.join(home, 'yena-modules.json'), JSON.stringify({modules: {tool: {source: `file://${repo}`, version: '1.0.0', commit: head(repo)}}}));
+	await writeFile(path.join(home, 'yenapi-modules.json'), JSON.stringify({modules: {tool: {source: `file://${repo}`, version: '1.0.0', commit: head(repo)}}}));
 
 	out.length = 0;
 	await update(['tool'], log);

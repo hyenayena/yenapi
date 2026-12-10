@@ -225,7 +225,7 @@ test('planImport: a target without a commit is unchanged at the same version', a
 	assert.equal(plan.steps[0]!.action, 'unchanged');
 });
 
-const INSTALL_HINT = 'Update yena first with install.sh (curl -fsSL https://raw.githubusercontent.com/hyenayena/yena/develop/install.sh | sh), then import again';
+const INSTALL_HINT = 'Update yena first with install.sh (curl -fsSL https://raw.githubusercontent.com/hyenayena/yenapi/main/install.sh | sh), then import again';
 
 test('planImport: each problem line', async () => {
 	const {reg} = registry({modules: [await mkModule('have', '1.0.0')], imageVersions: {low: '2.0.0'}});

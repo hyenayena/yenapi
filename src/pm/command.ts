@@ -9,7 +9,7 @@ const subcommands: Subcommand[] = [
 		name: 'install',
 		aliases: ['i'],
 		usage: 'mod install [--account <name>] [source]…',
-		description: 'Install modules (no sources: restore all from yena-modules.json)',
+		description: 'Install modules (no sources: restore all from yenapi-modules.json)',
 		args: [{name: 'source', description: 'Module to install; the forms are in the notes'}],
 		options: [{name: '--account', value: '<name>', description: "Fetch private modules with this account's SSH key"}],
 		notes: [
@@ -54,7 +54,7 @@ const subcommands: Subcommand[] = [
 	{
 		name: 'lock',
 		usage: 'mod lock [name]… [--drop name…]',
-		description: 'Record the base modules of a working copy (versions and commits) in yena-modules.json',
+		description: 'Record the base modules of a working copy (versions and commits) in yenapi-modules.json',
 		args: [{name: 'name', description: 'A module to add to the base set'}],
 		options: [{name: '--drop', description: 'Take the named modules out of the base set'}],
 		notes: [

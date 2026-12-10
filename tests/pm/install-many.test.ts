@@ -18,7 +18,7 @@ async function source(name: string) {
 
 test('install takes several sources at once and locks each', async () => {
 	await install([await source('one'), await source('two')], () => {});
-	const lock = JSON.parse(await readFile(path.join(home, 'data', 'host', 'yena-modules.json'), 'utf8'));
+	const lock = JSON.parse(await readFile(path.join(home, 'data', 'host', 'yenapi-modules.json'), 'utf8'));
 	assert.deepEqual(Object.keys(lock.modules), ['one', 'two']);
 });
 

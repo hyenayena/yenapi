@@ -7,7 +7,7 @@ import {parseManifest} from '../src/pm/manifest.js';
 import {officialModuleName} from '../src/pm/source.js';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const lockFile = path.join(root, 'yena-modules.json');
+const lockFile = path.join(root, 'yenapi-modules.json');
 const skip = (!existsSync(path.join(root, 'modules')) || !existsSync(lockFile)) && 'no modules installed';
 
 test('every official module in the lock still has a valid legacy export list or a .yenarules [deny export] header', {skip}, () => {

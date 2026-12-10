@@ -31,8 +31,8 @@ test('readMode: a missing or broken file means the image at the default dev root
 
 test('writeMode then readMode round-trips and creates the state dir', async () => {
 	const dir = path.join(await temp('yena-mode-'), 'host');
-	await writeMode(dir, {mode: 'dev', devRoot: '/w/yena'});
-	assert.deepEqual(await readMode(dir), {mode: 'dev', devRoot: '/w/yena'});
+	await writeMode(dir, {mode: 'dev', devRoot: '/w/yenapi'});
+	assert.deepEqual(await readMode(dir), {mode: 'dev', devRoot: '/w/yenapi'});
 });
 
 test('checkDevRoot names what is missing', async () => {
@@ -44,8 +44,8 @@ test('checkDevRoot names what is missing', async () => {
 });
 
 test('runningMode is dev only when the code root is the dev root', () => {
-	assert.equal(runningMode('/workplace/yena/', {mode: 'image', devRoot: '/workplace/yena'}), 'dev');
-	assert.equal(runningMode('/app', {mode: 'dev', devRoot: '/workplace/yena'}), 'image');
+	assert.equal(runningMode('/workplace/yenapi/', {mode: 'image', devRoot: '/workplace/yenapi'}), 'dev');
+	assert.equal(runningMode('/app', {mode: 'dev', devRoot: '/workplace/yenapi'}), 'image');
 });
 
 function ctx() {

@@ -14,7 +14,7 @@ import {officialModuleName, parseSource, type Source} from './source.js';
 
 export const root = process.env.YENA_HOME ?? process.cwd();
 export const modulesDir = path.join(root, 'modules');
-export const dataDir = process.env.YENA_DATA ?? path.join(root, '.yena');
+export const dataDir = process.env.YENA_DATA ?? path.join(root, '.yenapi');
 export const stateDir = hostStateDir(process.env, root);
 export const overlayDir: string | undefined =
 	process.env.YENA_DATA && process.env.YENA_DEV_CHILD !== '1' ? path.join(stateDir, 'modules') : undefined;
@@ -30,7 +30,7 @@ export async function moduleDataDir(name: string): Promise<string> {
 	return dir;
 }
 const pmLog = () => hostLog().child('pm');
-const LOCK_FILE = 'yena-modules.json';
+const LOCK_FILE = 'yenapi-modules.json';
 const imageLockPath = path.join(root, LOCK_FILE);
 export const installDir = overlayDir ?? modulesDir;
 const installLockPath = overlayDir === undefined ? imageLockPath : path.join(stateDir, LOCK_FILE);
@@ -541,7 +541,7 @@ export async function remove(names: string[], log: Log) {
 		const dir = path.join(installDir, name);
 		if (!lock.modules[name] && !(await exists(dir))) {
 			if (overlayDir !== undefined && (image.modules[name] || (await exists(path.join(modulesDir, name))))) {
-				throw new Error(`${name} is part of the image; remove it from /workplace/yena and rebuild`);
+				throw new Error(`${name} is part of the image; remove it from /workplace/yenapi and rebuild`);
 			}
 			throw new Error(`Module "${name}" is not installed`);
 		}

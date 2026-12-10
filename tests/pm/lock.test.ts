@@ -12,7 +12,7 @@ const {lockRoot} = await import('../../src/pm/manager.js');
 
 const out: string[] = [];
 const log = (l: string) => void out.push(l);
-const lockFile = path.join(home, 'yena-modules.json');
+const lockFile = path.join(home, 'yenapi-modules.json');
 const readLock = async () => (JSON.parse(await readFile(lockFile, 'utf8')) as {modules: Record<string, Record<string, string>>}).modules;
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {cwd: dir, encoding: 'utf8'});

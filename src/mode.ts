@@ -5,7 +5,7 @@ export type RootMode = 'image' | 'dev';
 
 export type ModeState = {mode: RootMode; devRoot: string};
 
-export const DEFAULT_DEV_ROOT = '/workplace/yena';
+export const DEFAULT_DEV_ROOT = '/workplace/yenapi';
 const FILE = 'mode.json';
 
 export async function readMode(stateDir: string): Promise<ModeState> {

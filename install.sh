@@ -1,9 +1,9 @@
 #!/bin/sh
-# Installer for yena: curl -fsSL <url>/install.sh | sh
+# Installer for yenapi: curl -fsSL <url>/install.sh | sh
 set -eu
 
-REPO_URL='https://github.com/hyenayena/yena.git'
-MARK='# yena launcher, written by the yena installer (install.sh)'
+REPO_URL='https://github.com/hyenayena/yenapi.git'
+MARK='# yenapi launcher, written by the yenapi installer (install.sh)'
 
 paint() {
 	if [ -z "${NO_COLOR:-}" ] && [ -t "$1" ]; then
@@ -38,7 +38,7 @@ die() {
 }
 
 die_build() {
-	die "yena $1 failed (exit $2). Fix the problem and run the installer again, or run $target/yena build yourself."
+	die "yena $1 failed (exit $2). Fix the problem and run the installer again, or run $target/yenapi build yourself."
 }
 
 has_tty() {
@@ -83,7 +83,7 @@ choose_folder() {
 	if [ -n "${YENA_WORKPLACE:-}" ]; then
 		raw=$YENA_WORKPLACE
 	elif (: </dev/tty) 2>/dev/null; then
-		printf 'Projects folder (yena goes into <folder>/yena) [~/Projects]: ' >/dev/tty
+		printf 'Projects folder (yena goes into <folder>/yenapi) [~/Projects]: ' >/dev/tty
 		ans=''
 		read -r ans </dev/tty || ans=''
 		raw=${ans:-$HOME/Projects}
@@ -107,11 +107,11 @@ choose_folder() {
 	if [ "$folder" = / ] || [ "$folder" = "$home_phys" ]; then
 		die 'Pick a folder for your projects, not your home folder (it is mounted into the container as /workplace).'
 	fi
-	target=$folder/yena
+	target=$folder/yenapi
 }
 
 is_checkout() {
-	[ -d "$target/.git" ] && [ -f "$target/yena" ] &&
+	[ -d "$target/.git" ] && [ -f "$target/yenapi" ] &&
 		[ -f "$target/compose.yaml" ] && [ -f "$target/src/cli.ts" ]
 }
 
@@ -120,7 +120,7 @@ is_checkout() {
 install_checkout() {
 	action=installed
 	if [ -e "$target" ] || [ -L "$target" ]; then
-		is_checkout || die "$target exists but is not a yena checkout; left untouched. Move it away or pick another projects folder."
+		is_checkout || die "$target exists but is not a yenapi checkout; left untouched. Move it away or pick another projects folder."
 		action=updated
 		changes=$(git -C "$target" status --porcelain --untracked-files=no) ||
 			die "Could not read the git status of $target."
@@ -135,14 +135,14 @@ install_checkout() {
 }
 
 build_image() {
-	"$target/yena" build || die_build build $?
+	"$target/yenapi" build || die_build build $?
 }
 
 # An update recreates the container last, so it starts with the settings written above.
 recreate() {
 	[ "$action" = updated ] || return 0
 	say 'Recreating the container (a running yena app stops).'
-	"$target/yena" rebuild || die_build rebuild $?
+	"$target/yenapi" rebuild || die_build rebuild $?
 }
 
 # --- Where yena runs: this computer (the defaults) or a server reached over the internet. ---
@@ -241,7 +241,7 @@ check_memory() {
 # forbids it; then only apparmor=unconfined for this container lets the sandbox work.
 sandbox_try() {
 	docker run --rm --entrypoint sh --security-opt "seccomp=$target/seccomp.json" --security-opt no-new-privileges:true \
-		--cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE "$@" yena \
+		--cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE "$@" yenapi \
 		-c 'bwrap --ro-bind / / --dev /dev --unshare-all --die-with-parent true' >/dev/null 2>&1
 }
 
@@ -259,7 +259,7 @@ check_sandbox() {
 	case ${YENA_APPARMOR:-} in
 	unconfined) apparmor=unconfined ;;
 	keep) ;;
-	'') if yes_no 'Turn AppArmor off for the yena container (compose.override.yaml)?'; then apparmor=unconfined; fi ;;
+	'') if yes_no 'Turn AppArmor off for the yenapi container (compose.override.yaml)?'; then apparmor=unconfined; fi ;;
 	*) die "YENA_APPARMOR is unconfined or keep, not $YENA_APPARMOR" ;;
 	esac
 	[ "$apparmor" = unconfined ] || warn 'AppArmor stays on: chats cannot run Bash. Run the installer again to change it.'
@@ -286,7 +286,7 @@ services:
   app:'
 	if [ -n "$proxy_net" ]; then
 		body="$body
-    # The reverse proxy reaches yena at yena:$web_port on its network; nothing is published on the host.
+    # The reverse proxy reaches yena at yenapi:$web_port on its network; nothing is published on the host.
     networks:
       - default
       - $proxy_net"
@@ -321,16 +321,16 @@ networks:
 
 install_launcher() {
 	launcher_ok=0
-	L=$HOME/.local/bin/yena
+	L=$HOME/.local/bin/yenapi
 	if { [ -e "$L" ] || [ -L "$L" ]; } &&
 		! { [ -f "$L" ] && ! [ -L "$L" ] && grep -qF -- "$MARK" "$L"; }; then
-		warn "~/.local/bin/yena exists and was not written by this installer; left as is. Remove it and run the installer again, or start yena with $target/yena."
+		warn "~/.local/bin/yenapi exists and was not written by this installer; left as is. Remove it and run the installer again, or start yena with $target/yenapi."
 		return 0
 	fi
 
 	mkdir -p -- "$HOME/.local/bin" || die 'Could not create ~/.local/bin'
-	quoted=$(printf '%s' "$target/yena" | sed "s/'/'\\\\''/g")
-	tmp=$HOME/.local/bin/.yena.tmp.$$
+	quoted=$(printf '%s' "$target/yenapi" | sed "s/'/'\\\\''/g")
+	tmp=$HOME/.local/bin/.yenapi.tmp.$$
 	{
 		printf '#!/bin/sh\n%s\n' "$MARK"
 		printf "exec '%s' \"\$@\"\n" "$quoted"
@@ -364,9 +364,9 @@ summary() {
 	say ''
 	say 'Next:'
 	if [ "$launcher_ok" = 1 ] && [ "$on_path" = 1 ]; then
-		cmd=yena
+		cmd=yenapi
 	else
-		cmd=$target/yena
+		cmd=$target/yenapi
 	fi
 	say "  $cmd                    start yena (a window; open as many as you like)"
 	say '  claude auth login       in yena: sign in with your Claude subscription,'
@@ -376,7 +376,7 @@ summary() {
 		say ''
 		say 'On this server:'
 		if [ -n "${proxy_net:-}" ]; then
-			say "  Reverse proxy -> http://yena:$web_port (Docker network $proxy_net)"
+			say "  Reverse proxy -> http://yenapi:$web_port (Docker network $proxy_net)"
 		else
 			say "  Reverse proxy -> http://127.0.0.1:$web_port"
 		fi
@@ -385,7 +385,7 @@ summary() {
 		host=${host%/}
 		say "    ${host:-yena.example.com} {"
 		say '        header Strict-Transport-Security "max-age=31536000"'
-		if [ -n "${proxy_net:-}" ]; then say "        reverse_proxy yena:$web_port"; else say "        reverse_proxy 127.0.0.1:$web_port"; fi
+		if [ -n "${proxy_net:-}" ]; then say "        reverse_proxy yenapi:$web_port"; else say "        reverse_proxy 127.0.0.1:$web_port"; fi
 		say '    }'
 		if [ -n "${proxy_net:-}" ] && [ -z "${YENA_WEB_PROXY_FROM:-}" ] && [ -n "$web_proxy" ]; then
 			say "  Other containers on $proxy_net could forge the proxy headers: give yena and the proxy a network of"

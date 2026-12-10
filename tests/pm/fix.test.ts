@@ -12,7 +12,7 @@ const {fixVersions} = await import('../../src/pm/fix.js');
 
 const out: string[] = [];
 const log = (l: string) => void out.push(l);
-const lockFile = path.join(home, 'yena-modules.json');
+const lockFile = path.join(home, 'yenapi-modules.json');
 
 type Deps = Record<string, {source: string; version: string; optional?: boolean}>;
 const manifest = (name: string, version: string, deps: Record<string, string> = {}) => ({

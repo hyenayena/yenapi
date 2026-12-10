@@ -3,7 +3,7 @@ set -eu
 
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 # The checkout inside the container (compose.yaml); /app is the read-only image.
-WORKCOPY=/workplace/yena
+WORKCOPY=/workplace/yenapi
 cd -- "$dir"
 
 # .env next to this script (see .env.example): compose reads it for compose.yaml on its own; this loads the settings
@@ -31,7 +31,7 @@ load_env_file() {
 	done < .env
 }
 load_env_file
-# Everything in the container runs as the user who runs this script (compose.yaml user, the image's yena user,
+# Everything in the container runs as the user who runs this script (compose.yaml user, the image's yenapi user,
 # Dockerfile), so files it makes in the projects are theirs. .env can name another user; root (0) keeps the old way.
 : "${YENA_UID:=$(id -u)}" "${YENA_GID:=$(id -g)}"
 export YENA_UID YENA_GID
@@ -42,11 +42,11 @@ down|Stop and remove the container
 restart|Restart the container and its service (reload in a window restarts that window and the service)
 build|Build the image
 rebuild|Recreate the container (no image build; run build first)
-update|Update yena: git pull, build the image, recreate the container (modules: mod update in the app)
+update|Update yenapi: git pull, build the image, recreate the container (modules: mod update in the app)
 ps|Container status
 logs|Container logs: the output of the yena service
 kill|Stop every yena window and background chat in the container (the service starts again)
-yena|Open a yena window (dev, via tsx; the default; any number, sharing the service; reload starts it again)
+yenapi|Open a yena window (dev, via tsx; the default; any number, sharing the service; reload starts it again)
 start|Open a yena window from the compiled dist/ (any number, sharing the service)
 sh|Open a shell in the container
 install|Install dependencies (npm install)
@@ -61,7 +61,7 @@ console|Run a yena console command line (for a name this script also has, e.g. c
 # output is untrusted: only valid lines pass, the description printable ASCII only. No ensure_up: a Tab or
 # help must never start the container.
 catalog_raw() {
-	docker exec -e YENA_LOG=off yena node_modules/.bin/tsx src/cli.ts --catalog </dev/null 2>/dev/null &
+	docker exec -e YENA_LOG=off yenapi node_modules/.bin/tsx src/cli.ts --catalog </dev/null 2>/dev/null &
 	cat_pid=$!
 	# The redirect keeps the watchdog from holding the pipe open after docker is done.
 	( sleep 3; kill "$cat_pid" ) >/dev/null 2>&1 &
@@ -93,12 +93,12 @@ usage() {
 		on=$(printf '\033[36m')
 		off=$(printf '\033[0m')
 	fi
-	printf 'Usage: ./yena [command] [args]  (no command runs yena)\n\n'
+	printf 'Usage: ./yenapi [command] [args]  (no command runs yena)\n\n'
 	printf '%s\n' "$TABLE" | while IFS='|' read -r name desc; do
 		printf '  %s%-17s%s %s\n' "$on" "$name" "$off" "$desc"
 	done
-	printf '\nAny other word runs a yena console command: ./yena mod list\n'
-	printf '%s\n' 'Use ./yena console <words> when the name is also a command of this script.'
+	printf '\nAny other word runs a yena console command: ./yenapi mod list\n'
+	printf '%s\n' 'Use ./yenapi console <words> when the name is also a command of this script.'
 	tab=$(printf '\t')
 	rows=$(console_rows | awk -F'\t' 'index($1, " ") == 0')
 	if [ -n "$rows" ]; then
@@ -108,7 +108,7 @@ usage() {
 			printf '%s\n' "$desc"
 		done
 	else
-		printf '\nConsole commands: listed when the container is running (./yena up).\n'
+		printf '\nConsole commands: listed when the container is running (./yenapi up).\n'
 	fi
 	printf '\nEnvironment (also read from .env next to this script; see .env.example)\n'
 	while IFS='|' read -r name desc; do
@@ -118,7 +118,7 @@ YENA_LOG_LEVEL=<level>|Log level: error, warn, info, debug or off; overrides the
 YENA_LOG=off|Write no log; overrides the setting (log level)
 YENA_STABLE=1|Start the app from the image even in dev mode (mode dev)
 YENA_WORKPLACE=<dir>|Folder mounted as /workplace when the container is created (default: ..)
-YENA_UID, YENA_GID|The user and group everything in the container runs as (default: who runs ./yena; a change needs ./yena build and ./yena rebuild)
+YENA_UID, YENA_GID|The user and group everything in the container runs as (default: who runs ./yenapi; a change needs ./yenapi build and ./yenapi rebuild)
 YENA_CLIPBOARD=off|Do not copy text selected in the app to the host clipboard
 NO_COLOR|Set to any value to turn off colours in this script and in the app
 YENA_COLOR=<depth>|Colour depth of the app: truecolor, 256, 16 or none (default: detected)
@@ -135,36 +135,36 @@ ENVS
 		printf '\nTab completion: on in this shell.\n'
 	else
 		printf '\nTab completion is off in this shell (zsh, bash). Turn it on with this line\n(lasts until the terminal closes; add it to the end of ~/.zshrc or ~/.bashrc to keep it):\n'
-		printf '  eval "$(%s completion)"\n' "'$dir/yena'"
+		printf '  eval "$(%s completion)"\n' "'$dir/yenapi'"
 	fi
 }
 
 # The printed script is read by zsh or bash, not by this sh; its word lists come from TABLE.
 completion() {
-	printf '# yena tab completion for zsh and bash\n'
+	printf '# yenapi tab completion for zsh and bash\n'
 	printf 'export YENA_COMPLETION=on\n'
-	printf "_yena_words='%s'\n" "$(printf '%s\n' "$TABLE" | cut -d'|' -f1 | tr '\n' ' ')"
-	printf "_yena_self='%s'\n" "$(printf '%s' "$dir/yena" | sed "s/'/'\\\\''/g")"
-	printf '_yena_described=(\n'
+	printf "_yenapi_words='%s'\n" "$(printf '%s\n' "$TABLE" | cut -d'|' -f1 | tr '\n' ' ')"
+	printf "_yenapi_self='%s'\n" "$(printf '%s' "$dir/yenapi" | sed "s/'/'\\\\''/g")"
+	printf '_yenapi_described=(\n'
 	printf '%s\n' "$TABLE" | sed -e 's/|/:/' -e "s/'/'\\\\''/g" -e "s/^/  '/" -e "s/\$/'/"
 	printf ')\n'
 	cat <<'SCRIPT'
 # The catalog comes from the running app at Tab time and is never evaluated: each line is checked and bad
 # ones are skipped. The result, empty or not, is kept for 10 seconds so a slow or hung docker costs little.
-_yena_ok() {
+_yenapi_ok() {
 	case $1 in
 		'' | [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*) return 1 ;;
 	esac
 	[ "${#1}" -le 64 ]
 }
-_yena_load() {
-	if [ -n "${_yena_at-}" ] && [ $(( ${SECONDS%.*} - _yena_at )) -lt 10 ]; then
+_yenapi_load() {
+	if [ -n "${_yenapi_at-}" ] && [ $(( ${SECONDS%.*} - _yenapi_at )) -lt 10 ]; then
 		return 0
 	fi
-	_yena_rows=()
+	_yenapi_rows=()
 	local raw p d a b n=0
-	raw=$("$_yena_self" __commands </dev/null 2>/dev/null) || raw=''
-	_yena_at=${SECONDS%.*}
+	raw=$("$_yenapi_self" __commands </dev/null 2>/dev/null) || raw=''
+	_yenapi_at=${SECONDS%.*}
 	while IFS=$'\t' read -r p d || [ -n "$p" ]; do
 		n=$((n + 1))
 		[ "$n" -le 2000 ] || break
@@ -175,20 +175,20 @@ _yena_load() {
 			*' '*)
 				a=${p%% *}
 				b=${p#* }
-				{ _yena_ok "$a" && _yena_ok "$b"; } || continue
+				{ _yenapi_ok "$a" && _yenapi_ok "$b"; } || continue
 				;;
-			*) _yena_ok "$p" || continue ;;
+			*) _yenapi_ok "$p" || continue ;;
 		esac
-		_yena_rows+=("$p"$'\t'"$d")
+		_yenapi_rows+=("$p"$'\t'"$d")
 	done <<< "$raw"
 }
-# _yena_cands <command> <skip-script>: _yena_out gets "name<TAB>description" for the subcommands of
+# _yenapi_cands <command> <skip-script>: _yenapi_out gets "name<TAB>description" for the subcommands of
 # <command>, or for the top-level commands when it is empty (those of the script skipped if <skip-script>).
-_yena_cands() {
-	_yena_out=()
-	[ "${#_yena_rows[@]}" -gt 0 ] || return 0
+_yenapi_cands() {
+	_yenapi_out=()
+	[ "${#_yenapi_rows[@]}" -gt 0 ] || return 0
 	local row p d
-	for row in "${_yena_rows[@]}"; do
+	for row in "${_yenapi_rows[@]}"; do
 		p=${row%%$'\t'*}
 		d=${row#*$'\t'}
 		if [ -z "$1" ]; then
@@ -196,74 +196,74 @@ _yena_cands() {
 				*' '*) continue ;;
 			esac
 			if [ -n "$2" ]; then
-				case " $_yena_words " in
+				case " $_yenapi_words " in
 					*" $p "*) continue ;;
 				esac
 			fi
-			_yena_out+=("$p"$'\t'"$d")
+			_yenapi_out+=("$p"$'\t'"$d")
 		else
 			case $p in
-				"$1 "*) _yena_out+=("${p#* }"$'\t'"$d") ;;
+				"$1 "*) _yenapi_out+=("${p#* }"$'\t'"$d") ;;
 			esac
 		fi
 	done
 }
-# _yena_pick <first> <cword> <word-before>: fills _yena_out for the position, or leaves it empty.
-_yena_pick() {
-	_yena_out=()
+# _yenapi_pick <first> <cword> <word-before>: fills _yenapi_out for the position, or leaves it empty.
+_yenapi_pick() {
+	_yenapi_out=()
 	case $1 in
 		console)
-			if [ "$2" -eq 2 ]; then _yena_cands '' ''
-			elif [ "$2" -eq 3 ] && _yena_ok "$3"; then _yena_cands "$3" ''
+			if [ "$2" -eq 2 ]; then _yenapi_cands '' ''
+			elif [ "$2" -eq 3 ] && _yenapi_ok "$3"; then _yenapi_cands "$3" ''
 			fi
 			;;
 		*)
-			case " $_yena_words " in
+			case " $_yenapi_words " in
 				*" $1 "*) ;;
-				*) if [ "$2" -eq 2 ] && _yena_ok "$1"; then _yena_cands "$1" ''; fi ;;
+				*) if [ "$2" -eq 2 ] && _yenapi_ok "$1"; then _yenapi_cands "$1" ''; fi ;;
 			esac
 			;;
 	esac
 }
 if [ -n "${ZSH_VERSION-}" ]; then
 	(( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }
-	_yena() {
-		_yena_load
+	_yenapi() {
+		_yenapi_load
 		local -a items
 		local e
 		if (( CURRENT == 2 )); then
-			items=("${_yena_described[@]}")
-			_yena_cands '' skip
-			for e in "${_yena_out[@]}"; do items+=("${e%%$'\t'*}:${e#*$'\t'}"); done
-			_describe -t commands 'yena command' items
+			items=("${_yenapi_described[@]}")
+			_yenapi_cands '' skip
+			for e in "${_yenapi_out[@]}"; do items+=("${e%%$'\t'*}:${e#*$'\t'}"); done
+			_describe -t commands 'yenapi command' items
 		else
-			_yena_pick "${words[2]}" $((CURRENT - 1)) "${words[3]-}"
-			for e in "${_yena_out[@]}"; do items+=("${e%%$'\t'*}:${e#*$'\t'}"); done
-			(( ${#items} )) && _describe -t commands 'yena subcommand' items
+			_yenapi_pick "${words[2]}" $((CURRENT - 1)) "${words[3]-}"
+			for e in "${_yenapi_out[@]}"; do items+=("${e%%$'\t'*}:${e#*$'\t'}"); done
+			(( ${#items} )) && _describe -t commands 'yenapi subcommand' items
 		fi
 	}
-	compdef _yena yena ./yena
+	compdef _yenapi yenapi ./yenapi
 elif [ -n "${BASH_VERSION-}" ]; then
-	_yena() {
+	_yenapi() {
 		COMPREPLY=()
 		local cur=${COMP_WORDS[COMP_CWORD]} e n
-		_yena_load
+		_yenapi_load
 		if [ "$COMP_CWORD" -eq 1 ]; then
-			for n in $_yena_words; do
+			for n in $_yenapi_words; do
 				[[ $n == "$cur"* ]] && COMPREPLY+=("$n")
 			done
-			_yena_cands '' skip
+			_yenapi_cands '' skip
 		else
-			_yena_pick "${COMP_WORDS[1]}" "$COMP_CWORD" "${COMP_WORDS[2]-}"
+			_yenapi_pick "${COMP_WORDS[1]}" "$COMP_CWORD" "${COMP_WORDS[2]-}"
 		fi
-		[ "${#_yena_out[@]}" -gt 0 ] || return 0
-		for e in "${_yena_out[@]}"; do
+		[ "${#_yenapi_out[@]}" -gt 0 ] || return 0
+		for e in "${_yenapi_out[@]}"; do
 			n=${e%%$'\t'*}
 			[[ $n == "$cur"* ]] && COMPREPLY+=("$n")
 		done
 		return 0
 	}
-	complete -o default -F _yena yena ./yena
+	complete -o default -F _yenapi yenapi ./yenapi
 fi
 SCRIPT
 }
@@ -309,7 +309,7 @@ suggest() {
 		stop) alias=down ;;
 		status) alias=ps ;;
 		shell | bash) alias=sh ;;
-		run | dev) alias=yena ;;
+		run | dev) alias=yenapi ;;
 		log) alias=logs ;;
 	esac
 	printf '%s\n' "$TABLE" | cut -d'|' -f1 | YENA_IN=$1 YENA_ALIAS=$alias awk '
@@ -332,29 +332,29 @@ suggest() {
 	BEGIN { inp = ENVIRON["YENA_IN"]; al = ENVIRON["YENA_ALIAS"]; max = (length(inp) <= 3) ? 1 : 2; n = 0; out = "" }
 	seen[$0]++ { next }
 	n < 3 && ($0 == al || (length(inp) >= 2 && index($0, inp) == 1) || lev(inp, $0) <= max) {
-		out = out (n ? ", " : "") "./yena " $0
+		out = out (n ? ", " : "") "./yenapi " $0
 		n++
 	}
 	END { if (n) print out }
 	'
 }
 
-# The checkout is mounted at /workplace/yena with its .yena (the data, secrets included) masked there.
+# The checkout is mounted at /workplace/yenapi with its .yenapi (the data, secrets included) masked there.
 # With YENA_WORKPLACE (default ..) holding the checkout under another folder name, it would show up a
-# second time, as /workplace/<name>, with .yena readable; refuse that instead of starting.
+# second time, as /workplace/<name>, with .yenapi readable; refuse that instead of starting.
 check_checkout() {
 	name=${dir##*/}
-	[ "$name" = yena ] && return 0
+	[ "$name" = yenapi ] && return 0
 	workplace=$(CDPATH= cd -- "${YENA_WORKPLACE:-..}" 2>/dev/null && pwd -P) || return 0
 	parent=$(CDPATH= cd -- .. && pwd -P)
 	[ "$workplace" = "$parent" ] || return 0
-	printf 'Error: this checkout is in a folder named "%s" inside the workplace, so the container would also show it as /workplace/%s with .yena (its data) unmasked.\n' "$name" "$name" >&2
-	hint 'Rename the folder to yena, or set YENA_WORKPLACE to a folder that does not hold the checkout.'
+	printf 'Error: this checkout is in a folder named "%s" inside the workplace, so the container would also show it as /workplace/%s with .yenapi (its data) unmasked.\n' "$name" "$name" >&2
+	hint 'Rename the folder to yenapi, or set YENA_WORKPLACE to a folder that does not hold the checkout.'
 	exit 1
 }
 
 ensure_up() {
-	if docker ps -q --filter 'name=^yena$' | grep -q .; then
+	if docker ps -q --filter 'name=^yenapi$' | grep -q .; then
 		return 0
 	fi
 	check_checkout
@@ -362,7 +362,7 @@ ensure_up() {
 	up_status=0
 	docker compose up -d || up_status=$?
 	if [ "$up_status" -ne 0 ]; then
-		hint "Could not start the container (exit $up_status). Is Docker running? After Dockerfile changes: ./yena build, then ./yena rebuild."
+		hint "Could not start the container (exit $up_status). Is Docker running? After Dockerfile changes: ./yenapi build, then ./yenapi rebuild."
 		exit "$up_status"
 	fi
 }
@@ -375,9 +375,9 @@ run_exec() {
 	tty=''
 	[ -t 0 ] && tty=-t
 	if [ -n "${EXEC_DIR:-}" ]; then
-		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -w "$EXEC_DIR" -i $tty yena "$@"
+		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -w "$EXEC_DIR" -i $tty yenapi "$@"
 	else
-		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -i $tty yena "$@"
+		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -i $tty yenapi "$@"
 	fi
 }
 
@@ -406,26 +406,26 @@ exec_hinted() {
 # Docker does not stop a process in the container when its exec client goes away (a closed terminal
 # window), so long interactive commands leave a mark with their pid inside the container, remove it
 # when they end, and the script stops whatever is still marked when it exits or is hung up.
-TRACK_RUN='mkdir -p /tmp/yena-exec && echo $$ > "$0" && "$@"; s=$?; rm -f "$0"; exit $s'
+TRACK_RUN='mkdir -p /tmp/yenapi-exec && echo $$ > "$0" && "$@"; s=$?; rm -f "$0"; exit $s'
 # The bracket keeps the pattern from matching the shell that runs it. The count skips the node child that
 # tsx starts under its wrapper (its command line loads tsx/dist/preflight), so one app counts once.
 # A process with an open chat keeps one line about it in $STATUS_DIR/<pid> (YENA_STATUS_DIR); kill reads the
 # lines of the processes it stops before stopping them, keeps printable ASCII without backslashes (printf %b
 # expands them) and cuts them at 200.
-STATUS_DIR=/tmp/yena-status
+STATUS_DIR=/tmp/yenapi-status
 # One instance per app: a src/cli.ts whose parent is one too (tsx's inner node, a dev-mode child) is not counted again.
-KILL_ALL='pat="[s]rc/cli\.ts|[r]unner/main\.ts"; n=0; for p in $(pgrep -f -- "$pat"); do pp=$(cut -d" " -f4 /proc/$p/stat 2>/dev/null); case "$(tr "\0" " " </proc/$p/cmdline 2>/dev/null)" in *[s]rc/cli.ts*) tr "\0" " " </proc/"$pp"/cmdline 2>/dev/null | grep -q "[s]rc/cli\.ts" && continue ;; esac; n=$((n + 1)); done; report=""; if [ "$n" -gt 0 ]; then for p in $(pgrep -f -- "$pat"); do f="'"$STATUS_DIR"'/$p"; [ -f "$f" ] && report="$report  $(head -c 200 "$f" | tr -cd " -[]-~")\\n"; done; pkill -TERM -f -- "$pat"; i=0; while [ "$i" -lt 30 ] && pgrep -f -- "$pat" >/dev/null; do sleep 0.1; i=$((i + 1)); done; pkill -KILL -f -- "$pat" 2>/dev/null; fi; rm -rf /tmp/yena-exec "'"$STATUS_DIR"'"; echo "Stopped $n yena instance(s)."; printf "%b" "$report"'
+KILL_ALL='pat="[s]rc/cli\.ts|[r]unner/main\.ts"; n=0; for p in $(pgrep -f -- "$pat"); do pp=$(cut -d" " -f4 /proc/$p/stat 2>/dev/null); case "$(tr "\0" " " </proc/$p/cmdline 2>/dev/null)" in *[s]rc/cli.ts*) tr "\0" " " </proc/"$pp"/cmdline 2>/dev/null | grep -q "[s]rc/cli\.ts" && continue ;; esac; n=$((n + 1)); done; report=""; if [ "$n" -gt 0 ]; then for p in $(pgrep -f -- "$pat"); do f="'"$STATUS_DIR"'/$p"; [ -f "$f" ] && report="$report  $(head -c 200 "$f" | tr -cd " -[]-~")\\n"; done; pkill -TERM -f -- "$pat"; i=0; while [ "$i" -lt 30 ] && pgrep -f -- "$pat" >/dev/null; do sleep 0.1; i=$((i + 1)); done; pkill -KILL -f -- "$pat" 2>/dev/null; fi; rm -rf /tmp/yenapi-exec "'"$STATUS_DIR"'"; echo "Stopped $n yena instance(s)."; printf "%b" "$report"'
 
 TRACK_STOP='p=$(cat "$0" 2>/dev/null) || exit 0; rm -f "$0"; kill -HUP -"$p" 2>/dev/null || kill -HUP "$p" 2>/dev/null; exit 0'
 
 stop_tracked() {
-	docker exec yena sh -c "$TRACK_STOP" "$1" >/dev/null 2>&1 || true
+	docker exec yenapi sh -c "$TRACK_STOP" "$1" >/dev/null 2>&1 || true
 }
 
 # Text copied in the app (mouse selection) reaches the host clipboard even where the terminal ignores
-# OSC 52: the app writes it as a file into .yena/.clipboard (/data/.clipboard in the container) and this
+# OSC 52: the app writes it as a file into .yenapi/.clipboard (/data/.clipboard in the container) and this
 # script hands each file to the host's copy command and deletes it.
-CLIP_DIR=.yena/.clipboard
+CLIP_DIR=.yenapi/.clipboard
 
 clip_copier() {
 	if [ "${YENA_CLIPBOARD:-}" = off ]; then
@@ -450,7 +450,7 @@ watch_clipboard() {
 	done
 }
 
-# self_update: like the installer on an existing checkout (./yena update, and the app's update command through status
+# self_update: like the installer on an existing checkout (./yenapi update, and the app's update command through status
 # 76): never over local changes, only a fast-forward, then build and recreate the container. Returns its status.
 self_update() {
 	changes=$(git status --porcelain --untracked-files=no) || {
@@ -458,35 +458,35 @@ self_update() {
 		return 1
 	}
 	if [ -n "$changes" ]; then
-		printf '%s\n' 'This checkout has local changes; commit or stash them, then run ./yena update again.' >&2
+		printf '%s\n' 'This checkout has local changes; commit or stash them, then run ./yenapi update again.' >&2
 		return 1
 	fi
 	before=$(git rev-parse HEAD)
 	git pull --ff-only || {
 		up_status=$?
-		hint 'Could not fast-forward: the checkout has diverged from its remote, or its branch tracks none. Update it with git, then ./yena build and ./yena rebuild.'
+		hint 'Could not fast-forward: the checkout has diverged from its remote, or its branch tracks none. Update it with git, then ./yenapi build and ./yenapi rebuild.'
 		return "$up_status"
 	}
-	# The app's cached update offer (.yena/host/updates.json) is out of date now.
+	# The app's cached update offer (.yenapi/host/updates.json) is out of date now.
 	# Not fatal: from a run as root the file can still be root's until the container is recreated (compose.yaml owner).
-	rm -f .yena/host/updates.json 2>/dev/null || true
+	rm -f .yenapi/host/updates.json 2>/dev/null || true
 	if [ "$(git rev-parse HEAD)" = "$before" ]; then
-		printf '%s\n' 'yena is up to date.'
+		printf '%s\n' 'yenapi is up to date.'
 		return 0
 	fi
 	printf '%s\n' 'Building the image, then recreating the container (a running yena app stops).'
 	docker compose build || {
 		up_status=$?
-		hint "Build failed (exit $up_status); the old container keeps running. Fix it, then ./yena build and ./yena rebuild."
+		hint "Build failed (exit $up_status); the old container keeps running. Fix it, then ./yenapi build and ./yenapi rebuild."
 		return "$up_status"
 	}
 	check_checkout
 	docker compose up -d --force-recreate || {
 		up_status=$?
-		hint "Could not recreate the container (exit $up_status). Try ./yena rebuild."
+		hint "Could not recreate the container (exit $up_status). Try ./yenapi rebuild."
 		return "$up_status"
 	}
-	printf '%s\n' 'yena updated.'
+	printf '%s\n' 'yenapi updated.'
 }
 
 # run_tracked [--clipboard|--console] <command...>: --console asks for a terminal only when stdout is one too.
@@ -496,7 +496,7 @@ run_tracked() {
 		tty=-t
 	fi
 	[ "${1-}" = --console ] && shift
-	mark="/tmp/yena-exec/$$.$(date +%s)"
+	mark="/tmp/yenapi-exec/$$.$(date +%s)"
 	clip_env=''
 	clip_pid=''
 	copier=''
@@ -519,10 +519,10 @@ run_tracked() {
 	# restarts the app. A failed update ends the loop with its status.
 	while :; do
 		status=0
-		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" $clip_env $relaunch_env -i $tty yena sh -c "$TRACK_RUN" "$mark" "$@" || status=$?
+		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" $clip_env $relaunch_env -i $tty yenapi sh -c "$TRACK_RUN" "$mark" "$@" || status=$?
 		[ -n "${RELAUNCH:-}" ] || break
 		if [ "$status" -eq 76 ]; then
-			printf '%s\n' 'Updating yena...' >&2
+			printf '%s\n' 'Updating yenapi...' >&2
 			self_update || {
 				status=$?
 				break
@@ -542,19 +542,19 @@ run_tracked() {
 	finish "$status" '' "${FAIL_HINT:-}"
 }
 
-APP_FAIL='The app exited with status @S. Debug: YENA_LOG_LEVEL=debug ./yena; recent log: ./yena sh, then npm run logs.'
+APP_FAIL='The app exited with status @S. Debug: YENA_LOG_LEVEL=debug ./yenapi; recent log: ./yenapi sh, then npm run logs.'
 
-cmd=${1:-yena}
+cmd=${1:-yenapi}
 if [ $# -gt 0 ]; then
 	shift
 fi
 
 case $cmd in
 	help | -h | --help | up | down | restart | build | rebuild | update | ps | logs | kill | \
-	yena | start | sh | install | typecheck | test | compile | completion | __commands) ;;
+	yenapi | start | sh | install | typecheck | test | compile | completion | __commands) ;;
 	console)
 		if [ $# -eq 0 ]; then
-			printf '%s\n' 'Usage: ./yena console <words>  (runs the words as a yena console line, e.g. ./yena console help)' >&2
+			printf '%s\n' 'Usage: ./yenapi console <words>  (runs the words as a yena console line, e.g. ./yenapi console help)' >&2
 			exit 2
 		fi
 		;;
@@ -567,7 +567,7 @@ esac
 
 if [ "$cmd" != console ] && [ $# -gt 0 ]; then
 	printf '%s takes no arguments\n' "$cmd" >&2
-	printf '%s\n' 'Arguments go to console commands: ./yena console <words>.' >&2
+	printf '%s\n' 'Arguments go to console commands: ./yenapi console <words>.' >&2
 	exit 2
 fi
 
@@ -587,34 +587,34 @@ case $cmd in
 esac
 
 if ! command -v docker >/dev/null 2>&1; then
-	printf '%s\n' 'docker not found. Run ./yena on the host; inside the container use npm run <script>.' >&2
+	printf '%s\n' 'docker not found. Run ./yenapi on the host; inside the container use npm run <script>.' >&2
 	exit 1
 fi
 
 case $cmd in
-	up) compose_hinted 'Container is up. Next: ./yena (app), ./yena sh, ./yena ps' '' up -d ;;
-	down) compose_hinted 'Container removed. Any app command starts it again (or ./yena up).' '' down ;;
-	restart) compose_hinted 'Restarted. ./yena logs follows its output.' '' restart ;;
-	build) compose_hinted 'Image built. Run ./yena rebuild to recreate the container from it.' '' build ;;
-	rebuild) compose_hinted 'Container recreated. Run ./yena to start the app.' '' up -d --force-recreate ;;
+	up) compose_hinted 'Container is up. Next: ./yenapi (app), ./yenapi sh, ./yenapi ps' '' up -d ;;
+	down) compose_hinted 'Container removed. Any app command starts it again (or ./yenapi up).' '' down ;;
+	restart) compose_hinted 'Restarted. ./yenapi logs follows its output.' '' restart ;;
+	build) compose_hinted 'Image built. Run ./yenapi rebuild to recreate the container from it.' '' build ;;
+	rebuild) compose_hinted 'Container recreated. Run ./yenapi to start the app.' '' up -d --force-recreate ;;
 	update) self_update ;;
 
 	kill)
-		if ! docker ps -q --filter 'name=^yena$' | grep -q .; then
+		if ! docker ps -q --filter 'name=^yenapi$' | grep -q .; then
 			printf '%s\n' 'The container is not running; nothing to stop.'
 			exit 0
 		fi
-		exec docker exec yena sh -c "$KILL_ALL"
+		exec docker exec yenapi sh -c "$KILL_ALL"
 		;;
 	ps) exec docker compose ps ;;
 	logs) exec docker compose logs -f ;;
-	yena) FAIL_HINT=$APP_FAIL; RELAUNCH=1; ensure_up; run_tracked --clipboard npm run dev ;;
+	yenapi) FAIL_HINT=$APP_FAIL; RELAUNCH=1; ensure_up; run_tracked --clipboard npm run dev ;;
 	start) FAIL_HINT=$APP_FAIL; RELAUNCH=1; ensure_up; run_tracked --clipboard npm start ;;
 	sh) ensure_up; run_tracked sh ;;
-	install) EXEC_DIR=$WORKCOPY exec_hinted 'Dependencies installed in /workplace/yena. ./yena typecheck and ./yena test check the host.' '' npm install ;;
+	install) EXEC_DIR=$WORKCOPY exec_hinted 'Dependencies installed in /workplace/yenapi. ./yenapi typecheck and ./yenapi test check the host.' '' npm install ;;
 	typecheck) EXEC_DIR=$WORKCOPY exec_hinted '' 'typecheck failed (exit @S).' npm run typecheck ;;
 	test) EXEC_DIR=$WORKCOPY exec_hinted '' 'test failed (exit @S).' npm test ;;
-	compile) EXEC_DIR=$WORKCOPY exec_hinted 'Compiled into /workplace/yena/dist (a build check; ./yena start runs the dist/ built into the image).' '' npm run build ;;
+	compile) EXEC_DIR=$WORKCOPY exec_hinted 'Compiled into /workplace/yenapi/dist (a build check; ./yenapi start runs the dist/ built into the image).' '' npm run build ;;
 	console)
 		FAIL_HINT='console command failed (exit @S)'
 		ensure_up

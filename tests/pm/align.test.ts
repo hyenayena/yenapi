@@ -13,7 +13,7 @@ delete process.env.YENA_DATA;
 const {alignPinned, install, resolveModules, RefusedInstall} = await import('../../src/pm/manager.js');
 
 const modulesDir = path.join(home, 'modules');
-const lockFile = path.join(home, 'yena-modules.json');
+const lockFile = path.join(home, 'yenapi-modules.json');
 const log = () => {};
 
 function commitRepo(name: string, files: Record<string, string>): string {

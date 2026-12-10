@@ -22,7 +22,7 @@ test('local copies run their install scripts, locked modules missing from the co
 	await mkdir(path.join(home, 'modules', 'empty-repo'), {recursive: true});
 	const src = path.join(home, 'src-remote');
 	await writeModule(src, {name: 'remote', version: '0.3.0', install: 'touch installed'});
-	await writeFile(path.join(home, 'yena-modules.json'), JSON.stringify({modules: {remote: {source: src, version: '0.3.0'}}}));
+	await writeFile(path.join(home, 'yenapi-modules.json'), JSON.stringify({modules: {remote: {source: src, version: '0.3.0'}}}));
 
 	const lines: string[] = [];
 	const record = await bakeModules(l => void lines.push(l));
@@ -34,7 +34,7 @@ test('local copies run their install scripts, locked modules missing from the co
 	);
 	assert.equal(record.modules.find(m => m.name === 'remote')?.source, src);
 	assert.ok(lines.includes('! empty-repo: no yena.json, skipped'));
-	assert.deepEqual(await readImageRecord(home), JSON.parse(await readFile(path.join(home, 'yena-image.json'), 'utf8')));
+	assert.deepEqual(await readImageRecord(home), JSON.parse(await readFile(path.join(home, 'yenapi-image.json'), 'utf8')));
 });
 
 test('a missing or broken record reads as none', async () => {

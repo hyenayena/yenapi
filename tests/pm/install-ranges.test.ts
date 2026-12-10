@@ -12,7 +12,7 @@ const {install, lockRoot, resolveModules, update} = await import('../../src/pm/m
 
 const imageDir = path.join(home, 'modules');
 const overlay = path.join(home, 'data', 'host', 'modules');
-const overlayLock = path.join(home, 'data', 'host', 'yena-modules.json');
+const overlayLock = path.join(home, 'data', 'host', 'yenapi-modules.json');
 const out: string[] = [];
 const log = (l: string) => void out.push(l);
 

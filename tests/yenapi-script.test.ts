@@ -7,15 +7,15 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
-const script = fileURLToPath(new URL('../yena', import.meta.url));
+const script = fileURLToPath(new URL('../yenapi', import.meta.url));
 const END = '--end--';
 const PASS_VARS = ['YENA_LOG_LEVEL', 'YENA_LOG', 'YENA_STABLE', 'COLORTERM', 'NO_COLOR', 'YENA_COLOR'];
-const STATUS_ENV = ['-e', 'YENA_STATUS_DIR=/tmp/yena-status'];
-const EXEC_PREFIX = ['exec', ...STATUS_ENV, '-i', 'yena'];
-const RELAUNCH_PREFIX = [...EXEC_PREFIX.slice(0, -2), '-e', 'YENA_RELAUNCH=1', '-i', 'yena'];
-const WORK_PREFIX = ['exec', ...STATUS_ENV, '-w', '/workplace/yena', '-i', 'yena'];
+const STATUS_ENV = ['-e', 'YENA_STATUS_DIR=/tmp/yenapi-status'];
+const EXEC_PREFIX = ['exec', ...STATUS_ENV, '-i', 'yenapi'];
+const RELAUNCH_PREFIX = [...EXEC_PREFIX.slice(0, -2), '-e', 'YENA_RELAUNCH=1', '-i', 'yenapi'];
+const WORK_PREFIX = ['exec', ...STATUS_ENV, '-w', '/workplace/yenapi', '-i', 'yenapi'];
 const WORK = new Set(['install', 'typecheck', 'test', 'compile']);
-const PS = ['ps', '-q', '--filter', 'name=^yena$'];
+const PS = ['ps', '-q', '--filter', 'name=^yenapi$'];
 const UP = ['compose', 'up', '-d'];
 
 const STUB = `#!/bin/sh
@@ -32,7 +32,7 @@ case " $* " in *" --catalog "*)
 	exit 0 ;;
 esac
 if [ "$1" = ps ] && [ -n "\${STUB_PS-}" ]; then printf '%s\\n' "$STUB_PS"; fi
-case " $* " in *" npm "*) if [ -n "\${STUB_CLIP-}" ]; then printf '%s' "$STUB_CLIP" > .yena/.clipboard/.part; mv .yena/.clipboard/.part .yena/.clipboard/1.txt; sleep 1; fi ;; esac
+case " $* " in *" npm "*) if [ -n "\${STUB_CLIP-}" ]; then printf '%s' "$STUB_CLIP" > .yenapi/.clipboard/.part; mv .yenapi/.clipboard/.part .yenapi/.clipboard/1.txt; sleep 1; fi ;; esac
 if [ -n "\${STUB_EXITS_FILE-}" ]; then
 	for a in "$@"; do
 		if [ "$a" = "\${STUB_FAIL_ON-}" ]; then
@@ -54,15 +54,15 @@ type Call = {cwd: string; args: string[]};
 
 const STOP = ['stop', 'mark'];
 
-const TRACKED = new Set(['yena', 'start', 'sh']);
+const TRACKED = new Set(['yenapi', 'start', 'sh']);
 function untrack(all: string[][]): string[][] {
 	const out: string[][] = [];
 	for (const args of all) {
-		const at = args.indexOf('yena');
+		const at = args.indexOf('yenapi');
 		if (args[0] === 'exec' && args[at + 1] === 'sh' && args[at + 2] === '-c' && /echo \$\$ > "\$0"/.test(args[at + 3] ?? '')) {
-			assert.match(args[at + 4] ?? '', /^\/tmp\/yena-exec\/\d+\.\d+$/);
+			assert.match(args[at + 4] ?? '', /^\/tmp\/yenapi-exec\/\d+\.\d+$/);
 			out.push([...args.slice(0, at + 1), ...args.slice(at + 5)]);
-		} else if (args[0] === 'exec' && args[1] === 'yena' && args[2] === 'sh' && /kill -HUP -"\$p"/.test(args[4] ?? '')) {
+		} else if (args[0] === 'exec' && args[1] === 'yenapi' && args[2] === 'sh' && /kill -HUP -"\$p"/.test(args[4] ?? '')) {
 			out.push(STOP);
 		} else out.push(args);
 	}
@@ -73,12 +73,12 @@ const DEFAULT_CATALOG = 'mod\tManage modules\nmod list\tList modules\nmod instal
 
 async function makeFixture(opts: {claude?: boolean; name?: string} = {}) {
 	const root = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-script-')));
-	const dir = path.join(root, opts.name ?? 'yena');
+	const dir = path.join(root, opts.name ?? 'yenapi');
 	const bin = path.join(root, 'bin');
 	await mkdir(dir);
 	await mkdir(bin);
-	await copyFile(script, path.join(dir, 'yena'));
-	await chmod(path.join(dir, 'yena'), 0o755);
+	await copyFile(script, path.join(dir, 'yenapi'));
+	await chmod(path.join(dir, 'yenapi'), 0o755);
 	await writeFile(path.join(bin, 'docker'), STUB);
 	await chmod(path.join(bin, 'docker'), 0o755);
 	if (opts.claude) {
@@ -116,7 +116,7 @@ function runAs(fx: Fixture, file: string, argv: string[], cwd: string, extra: Re
 }
 
 function run(fx: Fixture, args: string[], extra: Record<string, string> = {}, pathVar?: string) {
-	return runAs(fx, '/bin/sh', [path.join(fx.dir, 'yena'), ...args], fx.elsewhere, extra, pathVar);
+	return runAs(fx, '/bin/sh', [path.join(fx.dir, 'yenapi'), ...args], fx.elsewhere, extra, pathVar);
 }
 
 async function calls(fx: Fixture): Promise<Call[]> {
@@ -179,7 +179,7 @@ for (const [cmd, expected] of COMPOSE) {
 }
 
 const EXEC: [string, string[]][] = [
-	['yena', ['npm', 'run', 'dev']],
+	['yenapi', ['npm', 'run', 'dev']],
 	['start', ['npm', 'start']],
 	['sh', ['sh']],
 	['install', ['npm', 'install']],
@@ -193,7 +193,7 @@ for (const [cmd, expected] of EXEC) {
 		const fx = await makeFixture();
 		const r = run(fx, [cmd]);
 		assert.equal(r.status, 0, r.stderr);
-		assert.deepEqual(untrack(await argsOf(fx)), [PS, [...(WORK.has(cmd) ? WORK_PREFIX : cmd === 'yena' || cmd === 'start' ? RELAUNCH_PREFIX : EXEC_PREFIX), ...expected], ...(TRACKED.has(cmd) ? [STOP] : [])]);
+		assert.deepEqual(untrack(await argsOf(fx)), [PS, [...(WORK.has(cmd) ? WORK_PREFIX : cmd === 'yenapi' || cmd === 'start' ? RELAUNCH_PREFIX : EXEC_PREFIX), ...expected], ...(TRACKED.has(cmd) ? [STOP] : [])]);
 	});
 }
 
@@ -205,7 +205,7 @@ async function exitsFile(fx: Fixture, codes: number[]) {
 
 test('status 75 from yena runs the app again with the same mark; the hint and exit status come from the last run', async () => {
 	const fx = await makeFixture();
-	const r = run(fx, ['yena'], {STUB_EXITS_FILE: await exitsFile(fx, [75, 0]), STUB_FAIL_ON: 'dev'});
+	const r = run(fx, ['yenapi'], {STUB_EXITS_FILE: await exitsFile(fx, [75, 0]), STUB_FAIL_ON: 'dev'});
 	assert.equal(r.status, 0, r.stderr);
 	assert.equal(r.stderr, 'Reloading yena...\n');
 	const all = (await argsOf(fx)).filter(a => a.includes('sh') && a.includes('-c') && a.some(x => /echo \$\$/.test(x)));
@@ -219,14 +219,14 @@ test('75 then a failure ends the loop with the debug hint and that status', asyn
 	const r = run(fx, ['start'], {STUB_EXITS_FILE: await exitsFile(fx, [75, 1]), STUB_FAIL_ON: 'start'});
 	assert.equal(r.status, 1);
 	assert.match(r.stderr, /Reloading yena\.\.\.\n/);
-	assert.match(r.stderr, /The app exited with status 1\. Debug: YENA_LOG_LEVEL=debug \.\/yena/);
+	assert.match(r.stderr, /The app exited with status 1\. Debug: YENA_LOG_LEVEL=debug \.\/yenapi/);
 	const execs = (await argsOf(fx)).filter(a => a.includes('npm'));
 	assert.equal(execs.length, 2);
 });
 
 test('other statuses never relaunch, and 75 from sh or a console line is kept', async () => {
 	const fx = await makeFixture();
-	const crash = run(fx, ['yena'], {STUB_EXITS_FILE: await exitsFile(fx, [2, 0]), STUB_FAIL_ON: 'dev'});
+	const crash = run(fx, ['yenapi'], {STUB_EXITS_FILE: await exitsFile(fx, [2, 0]), STUB_FAIL_ON: 'dev'});
 	assert.equal(crash.status, 2);
 	assert.doesNotMatch(crash.stderr, /Reloading/);
 	for (const [args, failOn] of [[['sh'], 'sh'], [['mod', 'list'], 'mod']] as const) {
@@ -247,7 +247,7 @@ for (const [name, shell] of SHELLS) {
 		await writeFile(path.join(fx.bin, 'pbcopy'), `#!/bin/sh\ncat >> '${clipLog}'\n`);
 		await chmod(path.join(fx.bin, 'pbcopy'), 0o755);
 		const extra = {YENA_CLIPBOARD: '', STUB_EXITS_FILE: await exitsFile(fx, [75, 75, 75, 0]), STUB_FAIL_ON: 'dev', STUB_CLIP: 'x'};
-		const r = shell.length === 0 ? run(fx, ['yena'], extra) : runAs(fx, shell[0]!, [...shell.slice(1), path.join(fx.dir, 'yena'), 'yena'], fx.elsewhere, extra);
+		const r = shell.length === 0 ? run(fx, ['yenapi'], extra) : runAs(fx, shell[0]!, [...shell.slice(1), path.join(fx.dir, 'yenapi'), 'yenapi'], fx.elsewhere, extra);
 		assert.equal(r.status, 0, r.stderr);
 		assert.equal(r.stderr, 'Reloading yena...\n'.repeat(3), r.stderr);
 		const execs = (await argsOf(fx)).filter(a => a.includes('npm'));
@@ -262,7 +262,7 @@ for (const [name, shell] of SHELLS) {
 	test(`${name}: only the variables that are set are passed with -e`, {skip: shell.length > 0 && !existsSync(shell[0]!) && `${shell[0]} is not installed`}, async () => {
 		const fx = await makeFixture();
 		const extra = {YENA_LOG_LEVEL: 'debug', NO_COLOR: ''};
-		const r = shell.length === 0 ? run(fx, ['sh'], extra) : runAs(fx, shell[0]!, [...shell.slice(1), path.join(fx.dir, 'yena'), 'sh'], fx.elsewhere, extra);
+		const r = shell.length === 0 ? run(fx, ['sh'], extra) : runAs(fx, shell[0]!, [...shell.slice(1), path.join(fx.dir, 'yenapi'), 'sh'], fx.elsewhere, extra);
 		assert.equal(r.status, 0, r.stderr);
 		const exec = (await argsOf(fx))[1]!;
 		assert.deepEqual(exec.slice(0, 5), ['exec', '-e', 'YENA_LOG_LEVEL', '-e', 'NO_COLOR']);
@@ -271,10 +271,10 @@ for (const [name, shell] of SHELLS) {
 	});
 }
 
-test('status 143 (./yena kill) and 130 end the loop without a relaunch', async () => {
+test('status 143 (./yenapi kill) and 130 end the loop without a relaunch', async () => {
 	for (const code of [143, 130, 74, 77]) {
 		const fx = await makeFixture();
-		const r = run(fx, ['yena'], {STUB_EXITS_FILE: await exitsFile(fx, [code, 0]), STUB_FAIL_ON: 'dev'});
+		const r = run(fx, ['yenapi'], {STUB_EXITS_FILE: await exitsFile(fx, [code, 0]), STUB_FAIL_ON: 'dev'});
 		assert.equal(r.status, code);
 		assert.doesNotMatch(r.stderr, /Reloading/);
 		assert.equal((await argsOf(fx)).filter(a => a.includes('npm')).length, 1);
@@ -291,12 +291,12 @@ test('help describes the service, the windows and reload', async () => {
 
 test('a tracked command stops its marked process group with the same mark it started with', async () => {
 	const fx = await makeFixture();
-	assert.equal(run(fx, ['yena']).status, 0);
+	assert.equal(run(fx, ['yenapi']).status, 0);
 	const all = await argsOf(fx);
 	const start = all[1]!;
 	const stop = all[2]!;
-	assert.equal(stop[5], start[start.indexOf('yena') + 4], 'the stop call names the started mark');
-	assert.deepEqual(stop.slice(0, 4), ['exec', 'yena', 'sh', '-c']);
+	assert.equal(stop[5], start[start.indexOf('yenapi') + 4], 'the stop call names the started mark');
+	assert.deepEqual(stop.slice(0, 4), ['exec', 'yenapi', 'sh', '-c']);
 });
 
 test('yena hands text the app copies to the host clipboard and stops watching at exit', async () => {
@@ -304,14 +304,14 @@ test('yena hands text the app copies to the host clipboard and stops watching at
 	const clipLog = path.join(fx.bin, 'clip.log');
 	await writeFile(path.join(fx.bin, 'pbcopy'), `#!/bin/sh\ncat >> '${clipLog}'\n`);
 	await chmod(path.join(fx.bin, 'pbcopy'), 0o755);
-	const r = run(fx, ['yena'], {YENA_CLIPBOARD: '', STUB_CLIP: 'copied text'});
+	const r = run(fx, ['yenapi'], {YENA_CLIPBOARD: '', STUB_CLIP: 'copied text'});
 	assert.equal(r.status, 0, r.stderr);
 	const exec = (await argsOf(fx))[1]!;
 	assert.deepEqual(exec.slice(0, 5), ['exec', ...STATUS_ENV, '-e', 'YENA_CLIPBOARD_DIR=/data/.clipboard']);
 	assert.equal(await readFile(clipLog, 'utf8'), 'copied text');
-	assert.equal(existsSync(path.join(fx.dir, '.yena', '.clipboard', '1.txt')), false, 'the file is deleted once copied');
+	assert.equal(existsSync(path.join(fx.dir, '.yenapi', '.clipboard', '1.txt')), false, 'the file is deleted once copied');
 	const plain = await makeFixture();
-	assert.equal(run(plain, ['yena']).status, 0);
+	assert.equal(run(plain, ['yenapi']).status, 0);
 	assert.equal((await argsOf(plain))[1]!.includes('YENA_CLIPBOARD_DIR=/data/.clipboard'), false);
 });
 
@@ -360,14 +360,14 @@ test('kill stops the app and runner processes inside a running container', async
 	const all = await argsOf(fx);
 	assert.equal(all.length, 2);
 	assert.deepEqual(all[0], PS);
-	assert.deepEqual(all[1]!.slice(0, 4), ['exec', 'yena', 'sh', '-c']);
+	assert.deepEqual(all[1]!.slice(0, 4), ['exec', 'yenapi', 'sh', '-c']);
 	const body = all[1]![4]!;
 	assert.match(body, /pkill -TERM -f -- "\$pat"/);
 	assert.match(body, /pkill -KILL -f -- "\$pat"/);
 	assert.match(body, /\[s\]rc\/cli\\\.ts\|\[r\]unner\/main\\\.ts/, 'bracketed so the pattern never matches its own shell');
-	assert.match(body, /rm -rf \/tmp\/yena-exec "\/tmp\/yena-status"/);
-	assert.match(body, /for p in \$\(pgrep -f -- "\$pat"\); do f="\/tmp\/yena-status\/\$p"/, 'reads the status lines before stopping');
-	assert.ok(body.indexOf('/tmp/yena-status/$p') < body.indexOf('pkill -TERM'));
+	assert.match(body, /rm -rf \/tmp\/yenapi-exec "\/tmp\/yenapi-status"/);
+	assert.match(body, /for p in \$\(pgrep -f -- "\$pat"\); do f="\/tmp\/yenapi-status\/\$p"/, 'reads the status lines before stopping');
+	assert.ok(body.indexOf('/tmp/yenapi-status/$p') < body.indexOf('pkill -TERM'));
 	assert.match(body, /tr -cd " -\[\]-~"/, 'printable ASCII without backslashes');
 	assert.ok(!body.includes('\n'), 'one line, so docker gets one argument');
 });
@@ -404,20 +404,20 @@ test('docker missing from PATH: exit 1 with the hint', {skip: ['/bin/docker', '/
 	const empty = await mkdtemp(path.join(tmpdir(), 'yena-path-'));
 	const r = run(fx, ['up'], {}, `${empty}:/bin:/usr/bin`);
 	assert.equal(r.status, 1);
-	assert.match(r.stderr, /docker not found\. Run \.\/yena on the host; inside the container use npm run <script>\./);
+	assert.match(r.stderr, /docker not found\. Run \.\/yenapi on the host; inside the container use npm run <script>\./);
 	assert.deepEqual(await calls(fx), []);
 });
 
 test('executed directly through its shebang from the repo dir', async () => {
 	const fx = await makeFixture();
-	const r = runAs(fx, './yena', ['ps'], fx.dir);
+	const r = runAs(fx, './yenapi', ['ps'], fx.dir);
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(await calls(fx), [{cwd: fx.dir, args: ['compose', 'ps']}]);
 });
 
 test('sh yena with a relative $0 resolves the script dir', async () => {
 	const fx = await makeFixture();
-	const r = runAs(fx, '/bin/sh', ['yena', 'ps'], fx.dir);
+	const r = runAs(fx, '/bin/sh', ['yenapi', 'ps'], fx.dir);
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(await calls(fx), [{cwd: fx.dir, args: ['compose', 'ps']}]);
 });
@@ -432,7 +432,7 @@ test('a repo path with spaces and a set CDPATH still runs from the script dir', 
 
 test('runs the same under bash --posix', {skip: !existsSync('/bin/bash') && 'bash is not installed'}, async () => {
 	const fx = await makeFixture();
-	const r = runAs(fx, '/bin/bash', ['--posix', path.join(fx.dir, 'yena'), 'test'], fx.elsewhere, {STUB_PS: ''});
+	const r = runAs(fx, '/bin/bash', ['--posix', path.join(fx.dir, 'yenapi'), 'test'], fx.elsewhere, {STUB_PS: ''});
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(await argsOf(fx), [PS, UP, [...WORK_PREFIX, 'npm', 'test']]);
 });
@@ -466,7 +466,7 @@ test('help works without docker on PATH', async () => {
 	const empty = await mkdtemp(path.join(tmpdir(), 'yena-path-'));
 	const r = run(fx, ['help'], {}, `${empty}:/bin:/usr/bin`);
 	assert.equal(r.status, 0, r.stderr);
-	assert.match(r.stdout, /^Usage: \.\/yena/);
+	assert.match(r.stdout, /^Usage: \.\/yenapi/);
 });
 
 const ESC = String.fromCharCode(27);
@@ -531,7 +531,7 @@ test('a forwarded word that the app rejects with exit 2 also gets script suggest
 	for (const [input, expected] of [['tset', 'test'], ['stop', 'down'], ['stat', 'start'], ['status', 'ps']] as const) {
 		const r = unk(fx, input);
 		assert.equal(r.status, 2, input);
-		assert.match(r.stderr, new RegExp(`Did you mean the script command: .*\\./yena ${expected}`), input);
+		assert.match(r.stderr, new RegExp(`Did you mean the script command: .*\\./yenapi ${expected}`), input);
 	}
 	const far = unk(fx, 'zzzzzzz');
 	assert.equal(far.status, 2);
@@ -553,7 +553,7 @@ test('an unknown command with shell metacharacters is not interpreted', async ()
 
 test('the no-arguments refusal says which command takes arguments', async () => {
 	const fx = await makeFixture();
-	assert.match(run(fx, ['test', 'x']).stderr, /Arguments go to console commands: \.\/yena console <words>\./);
+	assert.match(run(fx, ['test', 'x']).stderr, /Arguments go to console commands: \.\/yenapi console <words>\./);
 });
 
 test('help lists the environment variables without colour on a pipe', async () => {
@@ -581,16 +581,16 @@ test('a failing compose up explains and exits with its status', async () => {
 
 test('an app that exits with an error gets a debug hint', async () => {
 	const fx = await makeFixture();
-	const r = run(fx, ['yena'], {STUB_EXIT: '2', STUB_FAIL_ON: 'dev'});
+	const r = run(fx, ['yenapi'], {STUB_EXIT: '2', STUB_FAIL_ON: 'dev'});
 	assert.equal(r.status, 2);
-	assert.match(r.stderr, /The app exited with status 2\. Debug: YENA_LOG_LEVEL=debug \.\/yena/);
+	assert.match(r.stderr, /The app exited with status 2\. Debug: YENA_LOG_LEVEL=debug \.\/yenapi/);
 });
 
 test('hints work under bash --posix', {skip: !existsSync('/bin/bash') && 'bash is not installed'}, async () => {
 	const fx = await makeFixture();
-	const r = runAs(fx, '/bin/bash', ['--posix', path.join(fx.dir, 'yena'), 'install'], fx.elsewhere);
+	const r = runAs(fx, '/bin/bash', ['--posix', path.join(fx.dir, 'yenapi'), 'install'], fx.elsewhere);
 	assert.equal(r.status, 0, r.stderr);
-	assert.match(r.stderr, /Dependencies installed in \/workplace\/yena\. \.\/yena typecheck and \.\/yena test check the host\./);
+	assert.match(r.stderr, /Dependencies installed in \/workplace\/yenapi\. \.\/yenapi typecheck and \.\/yenapi test check the host\./);
 	assert.equal(unk(fx, 'tset').stderr.includes('Did you mean the script command'), true);
 });
 
@@ -600,7 +600,7 @@ test('an unknown command with printf conversions and backslashes is echoed liter
 	assert.equal(r.status, 2);
 	assert.equal(r.stdout, '');
 	assert.doesNotMatch(r.stderr, /Did you mean/);
-	assert.match(unk(fx, 'tes\\t').stderr, /Did you mean the script command: \.\/yena test\?/);
+	assert.match(unk(fx, 'tes\\t').stderr, /Did you mean the script command: \.\/yenapi test\?/);
 });
 
 test('an unknown command longer than 32 characters gets no suggestion', async () => {
@@ -613,7 +613,7 @@ test('an unknown command longer than 32 characters gets no suggestion', async ()
 test('signal statuses print no hint in the app and exec commands', async () => {
 	const fx = await makeFixture();
 	for (const status of ['130', '143']) {
-		for (const [args, failOn] of [[['yena'], 'dev'], [['start'], 'start'], [['typecheck'], 'typecheck']] as const) {
+		for (const [args, failOn] of [[['yenapi'], 'dev'], [['start'], 'start'], [['typecheck'], 'typecheck']] as const) {
 			const r = run(fx, [...args], {STUB_EXIT: status, STUB_FAIL_ON: failOn});
 			assert.equal(r.status, Number(status), args.join(' '));
 			assert.equal(r.stderr, '', args.join(' '));
@@ -636,8 +636,8 @@ test('stdout stays empty for every hinted success and failure', async () => {
 
 test('hints and failures behave the same under busybox sh', {skip: !existsSync('/bin/busybox') && 'busybox is not installed'}, async () => {
 	const fx = await makeFixture();
-	const sh = (args: string[], extra: Record<string, string> = {}) => runAs(fx, '/bin/busybox', ['sh', path.join(fx.dir, 'yena'), ...args], fx.elsewhere, extra);
-	assert.match(sh(['tset'], {STUB_EXIT: '2', STUB_FAIL_ON: 'tset'}).stderr, /Did you mean the script command: \.\/yena test\?/);
+	const sh = (args: string[], extra: Record<string, string> = {}) => runAs(fx, '/bin/busybox', ['sh', path.join(fx.dir, 'yenapi'), ...args], fx.elsewhere, extra);
+	assert.match(sh(['tset'], {STUB_EXIT: '2', STUB_FAIL_ON: 'tset'}).stderr, /Did you mean the script command: \.\/yenapi test\?/);
 	assert.match(sh(['help']).stdout, /Console commands\n {2}mod /);
 	assert.equal(sh(['__commands']).stdout.split('\n')[0], 'mod\tManage modules');
 	const r = sh(['test'], {STUB_EXIT: '4', STUB_FAIL_ON: 'test'});
@@ -661,7 +661,7 @@ test('help ends with the line that loads the completion while it is off in the s
 	const fx = await makeFixture();
 	const off = run(fx, ['help']).stdout;
 	assert.match(off, /Tab completion is off in this shell/);
-	assert.ok(off.includes(`eval "$('${fx.dir}/yena' completion)"`));
+	assert.ok(off.includes(`eval "$('${fx.dir}/yenapi' completion)"`));
 	const on = run(fx, ['help'], {YENA_COMPLETION: 'on'}).stdout;
 	assert.match(on, /Tab completion: on in this shell\.\n$/);
 	assert.ok(!on.includes('completion)"'));
@@ -673,34 +673,34 @@ const hasShell = (name: string) => spawnSync('sh', ['-c', `command -v ${name}`])
 
 test('the loaded completion marks the shell, so help sees it', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
-	const r = spawnSync('bash', ['--norc', '-c', `eval "$(sh '${fx.dir}/yena' completion)"; sh '${fx.dir}/yena' help | tail -n 1`], {encoding: 'utf8'});
+	const r = spawnSync('bash', ['--norc', '-c', `eval "$(sh '${fx.dir}/yenapi' completion)"; sh '${fx.dir}/yenapi' help | tail -n 1`], {encoding: 'utf8'});
 	assert.equal(r.stdout.trim(), 'Tab completion: on in this shell.');
 });
 
-test('bash completes command names after ./yena', {skip: !hasShell('bash')}, async () => {
+test('bash completes command names after ./yenapi', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
-	const probe = `eval "$(sh '${fx.dir}/yena' completion)"; for w in te comp; do COMP_WORDS=(./yena "$w"); COMP_CWORD=1; _yena; echo "\${COMPREPLY[*]}"; done; COMP_WORDS=(./yena claude code x); COMP_CWORD=3; _yena; echo "[\${COMPREPLY[*]}]"`;
+	const probe = `eval "$(sh '${fx.dir}/yenapi' completion)"; for w in te comp; do COMP_WORDS=(./yenapi "$w"); COMP_CWORD=1; _yenapi; echo "\${COMPREPLY[*]}"; done; COMP_WORDS=(./yenapi claude code x); COMP_CWORD=3; _yenapi; echo "[\${COMPREPLY[*]}]"`;
 	const r = spawnSync('bash', ['--norc', '-c', probe], {encoding: 'utf8', env: stubEnv(fx)});
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(r.stdout.trim().split('\n'), ['test', 'compile completion', '[]']);
 });
 
-test('zsh registers the completion for yena and ./yena', {skip: !hasShell('zsh')}, async () => {
+test('zsh registers the completion for yena and ./yenapi', {skip: !hasShell('zsh')}, async () => {
 	const fx = await makeFixture();
-	const probe = `eval "$(sh '${fx.dir}/yena' completion)"; print -r -- "$_comps[yena] $_comps[./yena] \${#_yena_described}"`;
+	const probe = `eval "$(sh '${fx.dir}/yenapi' completion)"; print -r -- "$_comps[yenapi] $_comps[./yenapi] \${#_yenapi_described}"`;
 	const r = spawnSync('zsh', ['-fc', probe], {encoding: 'utf8'});
 	assert.equal(r.status, 0, r.stderr);
-	assert.equal(r.stdout.trim(), '_yena _yena 18');
+	assert.equal(r.stdout.trim(), '_yenapi _yenapi 18');
 });
 
 const CONSOLE_EXEC = ['exec', ...STATUS_ENV];
 const TSX = ['node_modules/.bin/tsx', 'src/cli.ts', '--run', '--'];
-const CATALOG_CALL = ['exec', '-e', 'YENA_LOG=off', 'yena', 'node_modules/.bin/tsx', 'src/cli.ts', '--catalog'];
+const CATALOG_CALL = ['exec', '-e', 'YENA_LOG=off', 'yenapi', 'node_modules/.bin/tsx', 'src/cli.ts', '--catalog'];
 
 function consoleCall(all: string[][]) {
 	const exec = all.find(a => a[0] === 'exec' && a.includes('--run'));
 	assert.ok(exec, 'a console exec happened');
-	const at = exec.indexOf('yena');
+	const at = exec.indexOf('yenapi');
 	assert.equal(exec[at + 1], 'sh');
 	assert.match(exec[at + 3] ?? '', /echo \$\$ > "\$0"/);
 	return {head: exec.slice(0, at + 1), words: exec.slice(at + 5)};
@@ -715,10 +715,10 @@ test('an unlisted word runs as a console line, word by word', async () => {
 	const all = await argsOf(fx);
 	assert.deepEqual(all[0], PS);
 	const c = consoleCall(all);
-	assert.deepEqual(c.head, [...CONSOLE_EXEC, '-i', 'yena']);
+	assert.deepEqual(c.head, [...CONSOLE_EXEC, '-i', 'yenapi']);
 	assert.deepEqual(c.words, [...TSX, 'mod', 'list', 'a b', '$(x)']);
 	assert.deepEqual(untrack(all).at(-1), STOP);
-	assert.equal(existsSync(path.join(fx.dir, '.yena', '.completion')), false);
+	assert.equal(existsSync(path.join(fx.dir, '.yenapi', '.completion')), false);
 	assert.deepEqual(await catalogCalls(fx), []);
 });
 
@@ -743,7 +743,7 @@ test('console runs the words even for names the script has', async () => {
 	const none = await makeFixture();
 	const r = run(none, ['console']);
 	assert.equal(r.status, 2);
-	assert.match(r.stderr, /Usage: \.\/yena console/);
+	assert.match(r.stderr, /Usage: \.\/yenapi console/);
 	assert.deepEqual(await argsOf(none), []);
 });
 
@@ -751,9 +751,9 @@ test('exit 2 from a forwarded word suggests a script command, an explicit consol
 	const fx = await makeFixture();
 	const word = unk(fx, 'stop');
 	assert.equal(word.status, 2);
-	assert.match(word.stderr, /Did you mean the script command: \.\/yena down\?/);
+	assert.match(word.stderr, /Did you mean the script command: \.\/yenapi down\?/);
 	const quiet = unk(fx, 'stop', {YENA_HINTS: 'off'});
-	assert.match(quiet.stderr, /Did you mean the script command: \.\/yena down\?/);
+	assert.match(quiet.stderr, /Did you mean the script command: \.\/yenapi down\?/);
 	const explicit = run(fx, ['console', 'stop'], {STUB_EXIT: '2', STUB_FAIL_ON: 'stop'});
 	assert.equal(explicit.status, 2);
 	assert.doesNotMatch(explicit.stderr, /Did you mean/);
@@ -774,7 +774,7 @@ test('a console line gets a terminal only when stdin and stdout are both termina
 	const fx = await makeFixture();
 	const out = path.join(fx.dir, 'tty.out');
 	const env = {...process.env, STUB_LOG: fx.log, STUB_PS: 'abc', PATH: `${fx.bin}:${process.env.PATH ?? ''}`};
-	spawnSync('script', ['-qc', `sh '${path.join(fx.dir, 'yena')}' mod list > '${out}'`, '/dev/null'], {env, encoding: 'utf8', timeout: 30_000, input: ''});
+	spawnSync('script', ['-qc', `sh '${path.join(fx.dir, 'yenapi')}' mod list > '${out}'`, '/dev/null'], {env, encoding: 'utf8', timeout: 30_000, input: ''});
 	const c = consoleCall(await argsOf(fx));
 	assert.equal(c.head.includes('-t'), false);
 });
@@ -789,14 +789,14 @@ test('the exit status of a console line passes through with a hint', async () =>
 	assert.doesNotMatch(sig.stderr, /console command failed/);
 });
 
-test('yena and start pass no completion file and create no .yena/.completion', async () => {
+test('yena and start pass no completion file and create no .yenapi/.completion', async () => {
 	const fx = await makeFixture();
-	for (const cmd of ['yena', 'start']) {
+	for (const cmd of ['yenapi', 'start']) {
 		assert.equal(run(fx, [cmd]).status, 0);
 	}
 	const text = await readFile(fx.log, 'utf8');
 	assert.ok(!text.includes('YENA_COMPLETION_FILE'));
-	assert.equal(existsSync(path.join(fx.dir, '.yena', '.completion')), false);
+	assert.equal(existsSync(path.join(fx.dir, '.yenapi', '.completion')), false);
 });
 
 test('script commands still take no arguments', async () => {
@@ -809,13 +809,13 @@ test('help lists the live console commands and explains the rule', async () => {
 	const fx = await makeFixture();
 	const r = run(fx, ['help']);
 	assert.match(r.stdout, /Console commands\n {2}mod +Manage modules\n {2}scheduler +Schedule lines\n {2}claude +Claude chat\n/);
-	assert.match(r.stdout, /\.\/yena mod list/);
+	assert.match(r.stdout, /\.\/yenapi mod list/);
 	assert.doesNotMatch(r.stdout, /listed when the container is running/);
 	assert.deepEqual(await argsOf(fx), [CATALOG_CALL]);
 });
 
 test('help prints a note instead of the list when the container is down or docker is missing', async () => {
-	const note = /Console commands: listed when the container is running \(\.\/yena up\)\./;
+	const note = /Console commands: listed when the container is running \(\.\/yenapi up\)\./;
 	const fx = await makeFixture();
 	const down = run(fx, ['help'], {STUB_CATALOG_FAIL: '1'});
 	assert.equal(down.status, 0, down.stderr);
@@ -872,7 +872,7 @@ test('__commands is hidden from help, completion words and suggestions', async (
 	const fx = await makeFixture();
 	assert.ok(!run(fx, ['help']).stdout.includes('__commands'));
 	const script = run(fx, ['completion']).stdout;
-	assert.doesNotMatch(script, /_yena_words='[^']*__commands/);
+	assert.doesNotMatch(script, /_yenapi_words='[^']*__commands/);
 	assert.doesNotMatch(script, /'__commands:/);
 	assert.doesNotMatch(unk(fx, '__command').stderr, /__commands/);
 });
@@ -889,13 +889,13 @@ test('a hanging catalog call is cut off after about 3 seconds', async () => {
 const shq = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
 
 const BASH_PROBE = (fx: Fixture, cases: string) =>
-	`cd ${shq(fx.elsewhere)}; eval "$(sh ${shq(`${fx.dir}/yena`)} completion)"; t() { COMP_WORDS=("$@"); COMP_CWORD=$((\${#COMP_WORDS[@]} - 1)); _yena; echo "[\${COMPREPLY[*]}]"; }; ${cases}`;
+	`cd ${shq(fx.elsewhere)}; eval "$(sh ${shq(`${fx.dir}/yenapi`)} completion)"; t() { COMP_WORDS=("$@"); COMP_CWORD=$((\${#COMP_WORDS[@]} - 1)); _yenapi; echo "[\${COMPREPLY[*]}]"; }; ${cases}`;
 
 const bash = (fx: Fixture, cases: string, extra: Record<string, string> = {}) => spawnSync('bash', ['--norc', '-c', BASH_PROBE(fx, cases)], {encoding: 'utf8', env: stubEnv(fx, extra)});
 
 test('bash completes commands and subcommands through the running app', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
-	const r = bash(fx, `t ./yena mod; t ./yena ''; t ./yena console ''; t ./yena console mod ''; t ./yena mod ''; t ./yena mod 'in'; t ./yena claude ''; t ./yena claude-code ''; t ./yena up ''`);
+	const r = bash(fx, `t ./yenapi mod; t ./yenapi ''; t ./yenapi console ''; t ./yenapi console mod ''; t ./yenapi mod ''; t ./yenapi mod 'in'; t ./yenapi claude ''; t ./yenapi claude-code ''; t ./yenapi up ''`);
 	assert.equal(r.status, 0, r.stderr);
 	const lines = r.stdout.trim().split('\n');
 	assert.deepEqual(lines[0], '[mod]');
@@ -912,7 +912,7 @@ test('bash completes commands and subcommands through the running app', {skip: !
 
 test('bash: the arguments of claude code complete to nothing and removed words are not offered', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
-	const r = bash(fx, `t ./yena claude code ''; t ./yena claude code --ver; t ./yena ''`);
+	const r = bash(fx, `t ./yenapi claude code ''; t ./yenapi claude code --ver; t ./yenapi ''`);
 	assert.equal(r.status, 0, r.stderr);
 	const lines = r.stdout.trim().split('\n');
 	assert.equal(lines[0], '[]');
@@ -938,14 +938,14 @@ test('claude code with arguments is forwarded as one console line', async () => 
 
 test('bash: two Tabs in one shell make one catalog call and none starts the container', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
-	const r = bash(fx, `t ./yena mod; t ./yena mod ''; t ./yena ''`, {STUB_PS: ''});
+	const r = bash(fx, `t ./yenapi mod; t ./yenapi mod ''; t ./yenapi ''`, {STUB_PS: ''});
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(await argsOf(fx), [CATALOG_CALL]);
 });
 
 test('bash: a failing catalog is remembered too and leaves only the script words', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
-	const r = bash(fx, `t ./yena 'te'; t ./yena mod ''`, {STUB_CATALOG_FAIL: '1'});
+	const r = bash(fx, `t ./yenapi 'te'; t ./yenapi mod ''`, {STUB_CATALOG_FAIL: '1'});
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(r.stdout.trim().split('\n'), ['[test]', '[]']);
 	assert.equal((await catalogCalls(fx)).length, 1);
@@ -954,7 +954,7 @@ test('bash: a failing catalog is remembered too and leaves only the script words
 test('bash: a hanging catalog returns within about 4 seconds with only the script words', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
 	const started = Date.now();
-	const r = bash(fx, `t ./yena 'comp'`, {STUB_CATALOG_SLEEP: '30'});
+	const r = bash(fx, `t ./yenapi 'comp'`, {STUB_CATALOG_SLEEP: '30'});
 	assert.equal(r.status, 0, r.stderr);
 	assert.equal(r.stdout.trim(), '[compile completion]');
 	assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`);
@@ -962,7 +962,7 @@ test('bash: a hanging catalog returns within about 4 seconds with only the scrip
 
 test('a malicious catalog is skipped by bash completion and runs nothing', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture();
-	const r = bash(fx, `t ./yena ''; t ./yena ok2 ''; t ./yena console ok2 ''`, {STUB_CATALOG: EVIL});
+	const r = bash(fx, `t ./yenapi ''; t ./yenapi ok2 ''; t ./yenapi console ok2 ''`, {STUB_CATALOG: EVIL});
 	assert.equal(r.status, 0, r.stderr);
 	const lines = r.stdout.trim().split('\n');
 	assert.match(lines[0]!, / ok1 esc mod\]$/);
@@ -975,7 +975,7 @@ test('a malicious catalog is skipped by bash completion and runs nothing', {skip
 
 test('the completion embeds a script path with a quote safely', {skip: !hasShell('bash')}, async () => {
 	const fx = await makeFixture({name: "it's here"});
-	const r = bash(fx, "t ./yena mod; t ./yena mod ''");
+	const r = bash(fx, "t ./yenapi mod; t ./yenapi mod ''");
 	assert.equal(r.status, 0, r.stderr);
 	assert.deepEqual(r.stdout.trim().split('\n'), ['[mod]', '[list install]']);
 });
@@ -983,7 +983,7 @@ test('the completion embeds a script path with a quote safely', {skip: !hasShell
 test('zsh completes through the running app and survives a malicious catalog', {skip: !hasShell('zsh')}, async () => {
 	for (const catalog of [DEFAULT_CATALOG, EVIL]) {
 		const fx = await makeFixture();
-		const probe = `cd '${fx.elsewhere}'; eval "$(sh ${shq(`${fx.dir}/yena`)} completion)"; _yena_load; _yena_load; print -r -- "\${#_yena_rows}"; _yena_cands '' skip; print -r -- "\${_yena_out[@]%%$'\\t'*}"; _yena_cands mod ''; print -r -- "\${_yena_out[@]%%$'\\t'*}"`;
+		const probe = `cd '${fx.elsewhere}'; eval "$(sh ${shq(`${fx.dir}/yenapi`)} completion)"; _yenapi_load; _yenapi_load; print -r -- "\${#_yenapi_rows}"; _yenapi_cands '' skip; print -r -- "\${_yenapi_out[@]%%$'\\t'*}"; _yenapi_cands mod ''; print -r -- "\${_yenapi_out[@]%%$'\\t'*}"`;
 		const r = spawnSync('zsh', ['-fc', probe], {encoding: 'utf8', env: stubEnv(fx, {STUB_CATALOG: catalog})});
 		assert.equal(r.status, 0, r.stderr);
 		const [n, names, subs] = r.stdout.trim().split('\n');
@@ -1003,7 +1003,7 @@ test('__commands takes no arguments and exits 2 without calling docker', async (
 
 test('zsh: a floating point SECONDS still memoises the catalog', {skip: !hasShell('zsh')}, async () => {
 	const fx = await makeFixture();
-	const probe = `cd '${fx.elsewhere}'; eval "$(sh ${shq(`${fx.dir}/yena`)} completion)"; typeset -F SECONDS; sleep 1.2; _yena_load; sleep 1.2; _yena_load`;
+	const probe = `cd '${fx.elsewhere}'; eval "$(sh ${shq(`${fx.dir}/yenapi`)} completion)"; typeset -F SECONDS; sleep 1.2; _yenapi_load; sleep 1.2; _yenapi_load`;
 	const r = spawnSync('zsh', ['-fc', probe], {encoding: 'utf8', env: stubEnv(fx, {})});
 	assert.equal(r.status, 0, r.stderr);
 	assert.equal((await catalogCalls(fx)).length, 1);
@@ -1026,7 +1026,7 @@ test('the folder check passes when YENA_WORKPLACE does not hold the checkout', a
 
 test('YENA_STABLE is passed into the container', async () => {
 	const fx = await makeFixture();
-	run(fx, ['yena'], {YENA_STABLE: '1'});
+	run(fx, ['yenapi'], {YENA_STABLE: '1'});
 	const start = (await argsOf(fx))[1]!;
 	assert.ok(start.includes('YENA_STABLE'));
 });
@@ -1037,7 +1037,7 @@ test('settings in .env next to the script reach the container, only known names,
 		path.join(fx.dir, '.env'),
 		['# settings', 'YENA_STABLE=1', 'export YENA_COLOR="256"', 'YENA_LOG_LEVEL=debug # comment', 'YENA_HINTS=$(touch pwned)', 'YENA_STATUS_DIR=/evil', 'PATH=/nowhere', ''].join('\n'),
 	);
-	run(fx, ['yena']);
+	run(fx, ['yenapi']);
 	const start = (await argsOf(fx))[1]!.join(' ');
 	assert.ok(start.includes('YENA_STABLE') && start.includes('YENA_COLOR') && start.includes('YENA_LOG_LEVEL'), start);
 	assert.ok(!start.includes('/evil'), 'the script keeps its own variables');
@@ -1057,13 +1057,13 @@ async function updateFixture() {
 	const other = path.join(path.dirname(fx.dir), 'other');
 	gitIn(path.dirname(fx.dir), 'init', '-q', '--bare', remote);
 	gitIn(fx.dir, 'init', '-q');
-	gitIn(fx.dir, 'add', 'yena');
+	gitIn(fx.dir, 'add', 'yenapi');
 	gitIn(fx.dir, 'commit', '-q', '-m', 'one');
 	gitIn(fx.dir, 'remote', 'add', 'origin', remote);
 	gitIn(fx.dir, 'push', '-q', '-u', 'origin', 'HEAD:main');
 	gitIn(path.dirname(fx.dir), 'clone', '-q', remote, other);
-	await mkdir(path.join(fx.dir, '.yena', 'host'), {recursive: true});
-	await writeFile(path.join(fx.dir, '.yena', 'host', 'updates.json'), '{}');
+	await mkdir(path.join(fx.dir, '.yenapi', 'host'), {recursive: true});
+	await writeFile(path.join(fx.dir, '.yenapi', 'host', 'updates.json'), '{}');
 	return {fx, other};
 }
 
@@ -1076,7 +1076,7 @@ test('update pulls, builds and recreates the container, and drops the cached off
 	const r = run(fx, ['update']);
 	assert.equal(r.status, 0, r.stderr);
 	assert.ok(existsSync(path.join(fx.dir, 'new')), 'pulled');
-	assert.equal(existsSync(path.join(fx.dir, '.yena', 'host', 'updates.json')), false);
+	assert.equal(existsSync(path.join(fx.dir, '.yenapi', 'host', 'updates.json')), false);
 	assert.deepEqual(await argsOf(fx), [['compose', 'build'], ['compose', 'up', '-d', '--force-recreate']]);
 });
 
@@ -1084,13 +1084,13 @@ test('update with nothing new builds nothing', async () => {
 	const {fx} = await updateFixture();
 	const r = run(fx, ['update']);
 	assert.equal(r.status, 0, r.stderr);
-	assert.match(r.stdout, /yena is up to date/);
+	assert.match(r.stdout, /yenapi is up to date/);
 	assert.deepEqual(await argsOf(fx), []);
 });
 
 test('update refuses a checkout with local changes and touches nothing', async () => {
 	const {fx} = await updateFixture();
-	await writeFile(path.join(fx.dir, 'yena'), '#!/bin/sh\n# edited\n' + (await readFile(path.join(fx.dir, 'yena'), 'utf8')).split('\n').slice(1).join('\n'));
+	await writeFile(path.join(fx.dir, 'yenapi'), '#!/bin/sh\n# edited\n' + (await readFile(path.join(fx.dir, 'yenapi'), 'utf8')).split('\n').slice(1).join('\n'));
 	const r = run(fx, ['update']);
 	assert.equal(r.status, 1);
 	assert.match(r.stderr, /local changes/);
@@ -1103,9 +1103,9 @@ test('status 76 from the app updates yena (pull, build, recreate) and starts it 
 	gitIn(other, 'add', 'new');
 	gitIn(other, 'commit', '-q', '-m', 'two');
 	gitIn(other, 'push', '-q', 'origin', 'HEAD:main');
-	const r = run(fx, ['yena'], {STUB_EXITS_FILE: await exitsFile(fx, [76, 0]), STUB_FAIL_ON: 'dev'});
+	const r = run(fx, ['yenapi'], {STUB_EXITS_FILE: await exitsFile(fx, [76, 0]), STUB_FAIL_ON: 'dev'});
 	assert.equal(r.status, 0, r.stderr);
-	assert.match(r.stderr, /^Updating yena\.\.\.\n/);
+	assert.match(r.stderr, /^Updating yenapi\.\.\.\n/);
 	assert.match(r.stderr, /Starting yena again\.\.\.\n$/);
 	assert.ok(existsSync(path.join(fx.dir, 'new')), 'pulled');
 	const all = untrack((await argsOf(fx)).filter(a => !(a[0] === 'ps')));
@@ -1116,8 +1116,8 @@ test('status 76 from the app updates yena (pull, build, recreate) and starts it 
 
 test('a failed update from the app ends the loop with its status and does not start the app again', async () => {
 	const {fx} = await updateFixture();
-	await writeFile(path.join(fx.dir, 'yena'), (await readFile(path.join(fx.dir, 'yena'), 'utf8')) + '\n# edited\n');
-	const r = run(fx, ['yena'], {STUB_EXITS_FILE: await exitsFile(fx, [76, 0]), STUB_FAIL_ON: 'dev'});
+	await writeFile(path.join(fx.dir, 'yenapi'), (await readFile(path.join(fx.dir, 'yenapi'), 'utf8')) + '\n# edited\n');
+	const r = run(fx, ['yenapi'], {STUB_EXITS_FILE: await exitsFile(fx, [76, 0]), STUB_FAIL_ON: 'dev'});
 	assert.equal(r.status, 1);
 	assert.match(r.stderr, /local changes/);
 	assert.equal(untrack(await argsOf(fx)).filter(a => a.includes('dev')).length, 1);

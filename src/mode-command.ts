@@ -16,7 +16,7 @@ const subcommands: Subcommand[] = [
 		name: 'dev',
 		usage: 'mode dev [path]',
 		description: 'Start from a working copy of the repo from the next start on',
-		args: [{name: 'path', description: 'The working copy (default /workplace/yena)'}],
+		args: [{name: 'path', description: 'The working copy (default /workplace/yenapi)'}],
 		agent: 'confirm',
 	},
 ];
@@ -45,7 +45,7 @@ export async function createModeCommand(opts: ModeCommandOptions): Promise<Comma
 				label: 'Start from',
 				description: `${NEXT_START} Running now: ${running() === 'dev' ? `dev, ${opts.codeRoot}` : `image, ${opts.codeRoot}`}.`,
 				options: [
-					{value: 'image', label: 'Image', description: 'The built image; it changes only with ./yena build'},
+					{value: 'image', label: 'Image', description: 'The built image; it changes only with ./yenapi build'},
 					{value: 'dev', label: 'Working copy', description: `${state.devRoot}; falls back to the image when it cannot start`},
 				],
 				get: () => state.mode,

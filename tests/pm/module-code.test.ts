@@ -30,7 +30,7 @@ test('walk: packs files with modes and leaves out dependency folders', async () 
 	await put(dir, 'bin/install', '#!/bin/sh', 0o755);
 	await put(dir, 'node_modules/x/index.js', 'x');
 	await put(dir, '.venv/lib', 'x');
-	await put(dir, '.yena/state', 'x');
+	await put(dir, '.yenapi/state', 'x');
 	const read = await readModuleCode(dir, limits);
 	assert.deepEqual(paths(read), ['bin/install', 'src/a.ts', 'yena.json']);
 	assert.equal(read.files[0]!.mode, 0o755);

@@ -1,5 +1,5 @@
 node_modules/
-.yena/
+.yenapi/
 dist/
 .idea/
 *.log

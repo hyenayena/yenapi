@@ -207,7 +207,7 @@ test('carried code: secret-like files and dependency folders are never packed', 
 	await put(dir, 'node_modules/pkg/index.js', 'LEAK');
 	await put(dir, 'sub/node_modules/pkg/index.js', 'LEAK');
 	await put(dir, '.venv/lib/x.py', 'LEAK');
-	await put(dir, '.yena/state', 'LEAK');
+	await put(dir, '.yenapi/state', 'LEAK');
 	await symlink('/etc/passwd', path.join(dir, 'passwd-link'));
 	const read = await readModuleCode(dir, limits);
 	assert.deepEqual(read.files.map(f => f.path), ['.env.example', 'src/main.ts', 'yena.json']);
