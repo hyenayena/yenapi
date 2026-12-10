@@ -90,7 +90,8 @@ Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: th
 
 ## Secrets
 - A secret the user types reaches the api only as the `reply` to a `secret` prompt. The api hands the value to the waiting command and nothing else: it is not logged, not echoed, not kept for resending; the ui keeps it in no history and clears its input.
-- Both sides scan every other application message in both directions (the JSON text and decoded `b64` of `edit`, `edited` and `data`), with the doer protocol's patterns and its 512-byte carry-over per id. On a hit the message is not sent (or dropped when received), the run ends with `blocked` naming the pattern id, and both sides record a metadata event.
+- Both sides scan every other application message in both directions, before sending and after receiving: its JSON text, and the streamed `text` and `line` fields with a 512-byte carry-over per run (or per tunnel), so a secret split between two pieces is still seen. Patterns and ids are the doer protocol's (`vectors.json` `scanner`: hits and misses both sides check). Not scanned: `ack`, `rekey`, `term.in`, `term.out`, and the `nb` `reply` to a `secret` prompt.
+- On a hit the message is not sent (or dropped when received). A run it belonged to (its line, output, question or answer) ends at once with `done` and error kind `blocked` naming the pattern id, never the text; later output of that run goes nowhere. A chat frame closes the tunnel (`chat.closed`, the ui opens it again). The api logs a metadata event (device, direction, `t`, pattern id).
 - `term.in` and `term.out` are not scanned: they carry only what the user runs in that terminal, and a raw stream cut in the middle would break the program.
 
 ## Limits and hardening

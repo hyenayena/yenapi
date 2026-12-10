@@ -103,6 +103,10 @@ export function createChatChannel(deps: ChatChannelDeps) {
 			t.socket.destroy();
 			session.send({t: 'chat.closed', reason: 'a new link session'});
 		},
+		/** The secret scanner stopped a chat frame: the tunnel closes (a frame cut out would break the chat's stream). */
+		blocked(device: string, pattern: string): void {
+			close(device, `the secret scanner stopped a chat frame (${pattern})`);
+		},
 		forget(device: string): void {
 			const t = tunnels.get(device);
 			tunnels.delete(device);

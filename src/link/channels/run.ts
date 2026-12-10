@@ -34,7 +34,10 @@ type Question = {
 	resolve(value: unknown): void;
 	reject(err: Error): void;
 };
-type Run = {controller: AbortController; questions: Map<string, Question>; nextQ: number};
+/** `ended`: the secret scanner stopped it; its done went out, the rest of its output goes nowhere. */
+type Run = {controller: AbortController; questions: Map<string, Question>; nextQ: number; ended?: boolean};
+
+export const blockedMessage = (pattern: string): string => `The secret scanner stopped this command (${pattern}): a secret does not travel to or from the app; type secrets where a command asks for them`;
 
 const failed = (message: string): Error => Object.assign(new Error(message), {kind: 'failed'});
 
@@ -102,6 +105,9 @@ export function createRunChannel(deps: RunChannelDeps) {
 			return;
 		}
 		const run: Run = {controller: new AbortController(), questions: new Map(), nextQ: 0};
+		const out = (m: Message): void => {
+			if (!run.ended) send(device, m);
+		};
 		mine.set(id, run);
 		run.controller.signal.addEventListener('abort', () => {
 			for (const question of run.questions.values()) question.reject(failed('The command was cancelled'));
@@ -127,7 +133,7 @@ export function createRunChannel(deps: RunChannelDeps) {
 					},
 				};
 				run.questions.set(q, question);
-				for (const f of question.frames) send(device, f);
+				for (const f of question.frames) out(f);
 			});
 		};
 		const dialog: Dialog = {
@@ -156,13 +162,13 @@ export function createRunChannel(deps: RunChannelDeps) {
 		const io = {
 			signal: run.controller.signal,
 			print(text: string) {
-				for (const part of chunks(String(text))) send(device, {t: 'print', id, text: part});
+				for (const part of chunks(String(text))) out({t: 'print', id, text: part});
 			},
 			printStyled(blocks: readonly StyledBlock[]) {
 				let batch: StyledBlock[] = [];
 				let size = 0;
 				const flush = (): void => {
-					if (batch.length > 0) send(device, {t: 'styled', id, blocks: batch});
+					if (batch.length > 0) out({t: 'styled', id, blocks: batch});
 					batch = [];
 					size = 0;
 				};
@@ -170,7 +176,7 @@ export function createRunChannel(deps: RunChannelDeps) {
 					const n = Buffer.byteLength(JSON.stringify(b));
 					if (n > CHUNK) {
 						flush();
-						send(device, {t: 'print', id, text: '(a styled block too large to show)'});
+						out({t: 'print', id, text: '(a styled block too large to show)'});
 						continue;
 					}
 					if (size + n > CHUNK) flush();
@@ -183,19 +189,19 @@ export function createRunChannel(deps: RunChannelDeps) {
 			dialog,
 			copyToClipboard(text: string): boolean {
 				if (jsonBytes(text) > CHUNK) return false;
-				send(device, {t: 'clipboard', id, text});
+				out({t: 'clipboard', id, text});
 				return true;
 			},
 		};
 		void Promise.resolve()
 			.then(() => runner(line, io))
 			.then(
-				() => send(device, {t: 'done', id}),
+				() => out({t: 'done', id}),
 				(err: unknown) => {
 					const e = err as {message?: unknown; kind?: unknown; exitCode?: unknown} | null;
 					const message = String(e?.message ?? err).slice(0, ERROR_CHARS);
 					const kind = typeof e?.kind === 'string' ? e.kind : e?.exitCode === 2 ? 'usage' : undefined;
-					send(device, {t: 'done', id, error: {message, ...(kind && {kind})}});
+					out({t: 'done', id, error: {message, ...(kind && {kind})}});
 				},
 			)
 			.finally(() => {
@@ -270,6 +276,24 @@ export function createRunChannel(deps: RunChannelDeps) {
 			for (const run of runs.get(session.device)?.values() ?? []) {
 				for (const question of [...run.questions.values()]) if (question.prompt?.kind === 'secret') question.reject(failed(SECRET_LOST));
 			}
+		},
+		/** The secret scanner stopped a message of a run (or a run line): the run ends at once, as blocked. True when it was one. */
+		blocked(device: string, m: Message, pattern: string): boolean {
+			if (typeof m.id !== 'string') return false;
+			const done = {t: 'done', id: m.id, error: {message: blockedMessage(pattern), kind: 'blocked'}};
+			const run = runs.get(device)?.get(m.id);
+			if (run && !run.ended) {
+				run.ended = true;
+				run.controller.abort();
+				send(device, done);
+				return true;
+			}
+			// A run line that carried a secret never starts.
+			if (m.t === 'run' && !run) {
+				send(device, done);
+				return true;
+			}
+			return run !== undefined;
 		},
 		/** The device was forgotten: its runs are cancelled. */
 		forget(device: string): void {

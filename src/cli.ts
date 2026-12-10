@@ -181,6 +181,10 @@ const linkSessions = new LinkSessions({
 	log: logger.child('link'),
 	handlerFor: t => (Object.hasOwn(linkHandlers, t) ? linkHandlers[t] : undefined),
 	onAttach: session => runChannel.onAttach(session),
+	onBlocked: (session, m, pattern) => {
+		if (m.t === 'chat' || m.t === 'chat.open') chatChannel.blocked(session.device, pattern);
+		else runChannel.blocked(session.device, m, pattern);
+	},
 	stillPaired: auth => linkStore?.byKey(auth.transport.remoteStatic)?.name === auth.device,
 	onFresh: session => {
 		runChannel.onFresh(session);

@@ -2,6 +2,7 @@ import {randomBytes} from 'node:crypto';
 import type {Logger} from '../api.js';
 import type {Authenticated} from './handshake.js';
 import {MAX_PLAINTEXT, REKEY_TEXT} from './noise/transport.js';
+import {scanMessage, StreamScanner} from './protocol/scan.js';
 import type {WsConnection} from './ws/socket.js';
 
 export const SESSION_LIMITS = {
@@ -61,6 +62,7 @@ export function parseHello(m: Message): UiInfo & {session?: string; acked?: numb
  * sent again when the ui resumes.
  */
 export class LinkSession {
+	readonly #scanner = new StreamScanner();
 	readonly id = randomBytes(16).toString('hex');
 	readonly device: string;
 	info: UiInfo | undefined;
@@ -119,6 +121,7 @@ export class LinkSession {
 
 	/** Sends one message; `nb` ones (secrets, terminal input) are neither numbered nor kept. */
 	send(msg: Message, opts: {nb?: boolean} = {}): void {
+		if (this.#blocked(msg, 'out')) return;
 		const now = this.#deps.now();
 		const body = opts.nb ? {...msg, nb: true} : {...msg, seq: this.#outSeq + 1};
 		const text = JSON.stringify(body);
@@ -131,6 +134,15 @@ export class LinkSession {
 			this.#prune(now);
 		}
 		this.#write(text);
+	}
+
+	/** Runs the secret scanner; on a hit logs the pattern (never the text) and tells the channels. */
+	#blocked(msg: Message, dir: 'in' | 'out'): boolean {
+		const hit = scanMessage(this.#scanner, dir, msg);
+		if (!hit) return false;
+		this.#deps.log.warn('link message blocked by the secret scanner', {device: this.device, dir, t: msg.t, pattern: hit});
+		this.#deps.onBlocked?.(this, msg, hit, dir);
+		return true;
 	}
 
 	#ack(): void {
@@ -170,6 +182,8 @@ export class LinkSession {
 		const handler = this.#deps.handlerFor(m.t);
 		if (!handler) throw new ProtocolError('unknown message type');
 		const {seq: _seq, nb: _nb, ...rest} = m;
+		// A secret the user types for a prompt is the one thing that may carry one.
+		if (!(m.t === 'reply' && m.nb === true) && this.#blocked(rest as Message, 'in')) return;
 		handler(rest as Message, this, {nb: m.nb === true});
 	}
 
@@ -214,6 +228,8 @@ export type SessionDeps = {
 	log: Logger;
 	now: () => number;
 	handlerFor: (t: string) => ChannelHandler | undefined;
+	/** The secret scanner stopped a message (sent or received): the channel ends what it belonged to. */
+	onBlocked?: (session: LinkSession, msg: Message, pattern: string, dir: 'in' | 'out') => void;
 };
 
 export type SessionsOptions = Omit<SessionDeps, 'now'> & {
@@ -268,7 +284,7 @@ export class LinkSessions {
 		if (!resume || !session) {
 			const previous = this.#byDevice.get(auth.device);
 			previous?.close(CLOSE_REPLACED);
-			session = new LinkSession(auth.device, {version: this.#opts.version, log: this.#opts.log, now: this.#now, handlerFor: this.#opts.handlerFor});
+			session = new LinkSession(auth.device, {version: this.#opts.version, log: this.#opts.log, now: this.#now, handlerFor: this.#opts.handlerFor, ...(this.#opts.onBlocked && {onBlocked: this.#opts.onBlocked})});
 			this.#byDevice.set(auth.device, session);
 			this.#opts.onFresh?.(session, previous);
 		}

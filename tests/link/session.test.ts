@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,8 @@ import {LinkSession, LinkSessions, SESSION_LIMITS, type Message} from '../../src
 import {LinkStore} from '../../src/link/store.js';
 import {TestSocket} from './client.js';
 
+const SCAN = (JSON.parse(readFileSync(new URL('../../protocol/vectors.json', import.meta.url), 'utf8')) as {scanner: {hits: {parts: string[]; pattern: string}[]; misses: string[]}}).scanner;
+const SECRET = (SCAN.hits.find(h => h.pattern === 'anthropic-key') as {parts: string[]}).parts.join('');
 const noopLog: Logger = {error() {}, warn() {}, info() {}, debug() {}, addRedactor() {}, child: () => noopLog};
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -28,10 +30,19 @@ async function setup() {
 	store.add('laptop', ui.pub);
 	const fresh: string[] = [];
 	const got: Message[] = [];
+	const blocked: {t: string; pattern: string; dir: string}[] = [];
 	const sessions = new LinkSessions({
 		version: '0.1.0',
 		log: noopLog,
-		handlerFor: t => (t === 'echo' ? (m, s) => (got.push(m), s.send({t: 'echo.r', text: m.text})) : undefined),
+		handlerFor: t =>
+			t === 'echo'
+				? (m, s) => (got.push(m), s.send({t: 'echo.r', text: m.text}))
+				: t === 'leak'
+					? (m, s) => (got.push(m), s.send({t: String(m.as), id: 'r1', ...(m.as === 'term.out' ? {b64: Buffer.from(SECRET).toString('base64')} : {text: SECRET})}))
+					: t === 'reply'
+						? m => void got.push(m)
+						: undefined,
+		onBlocked: (_s, m, pattern, dir) => void blocked.push({t: m.t, pattern, dir}),
 		onFresh: s => void fresh.push(s.id),
 		stillPaired: auth => store.byKey(auth.transport.remoteStatic)?.name === auth.device,
 	});
@@ -45,7 +56,7 @@ async function setup() {
 		http.close();
 		rmSync(dir, {recursive: true, force: true});
 	});
-	return {store, ui, port, sessions, fresh, got};
+	return {store, ui, port, sessions, fresh, got, blocked};
 }
 
 /** The ui side of a connection: handshake, then JSON messages over the transport. */
@@ -227,4 +238,34 @@ test('a peer cannot queue more than the inbox holds before the session reads it'
 	assert.deepEqual(closed, [1008, 1008], 'over 256 KiB');
 	assert.equal((await other.next(Date.now() + 10))?.length, 200 * 1024);
 	assert.equal((await inbox.next(Date.now() + 10))?.length, 10);
+});
+
+test('the scanner vectors: every hit is found with its pattern id, no miss is', async () => {
+	const {scanText} = await import('../../src/link/protocol/scan.js');
+	for (const h of SCAN.hits) assert.equal(scanText(`x ${h.parts.join('')} y`), h.pattern, h.pattern);
+	for (const m of SCAN.misses) assert.equal(scanText(m), undefined, m);
+});
+
+test('the secret scanner: a secret in or out stops the message, also split in two; a secret reply and terminal output pass', async () => {
+	const s = await setup();
+	const ui = await Ui.connect(s);
+	ui.hello();
+	await ui.message();
+	const [a, b] = [SECRET.slice(0, 12), SECRET.slice(12)];
+	ui.send({t: 'echo', text: `key ${SECRET}`});
+	ui.send({t: 'echo', text: `x ${a}`});
+	ui.send({t: 'echo', text: b});
+	ui.send({t: 'leak', as: 'print'});
+	ui.send({t: 'leak', as: 'term.out'});
+	ui.raw({t: 'reply', id: 'r1', q: 'q1', value: SECRET, nb: true});
+	const seen = await ui.message();
+	assert.equal(seen?.t, 'echo.r', 'the clean first half was echoed');
+	assert.equal((await ui.message())?.t, 'term.out', 'terminal output is not scanned');
+	await new Promise(r => setTimeout(r, 100));
+	assert.deepEqual(s.blocked, [
+		{t: 'echo', pattern: 'anthropic-key', dir: 'in'},
+		{t: 'echo', pattern: 'anthropic-key', dir: 'in'},
+		{t: 'print', pattern: 'anthropic-key', dir: 'out'},
+	]);
+	assert.deepEqual(s.got.map(m => m.t), ['echo', 'leak', 'leak', 'reply'], 'blocked messages never reached a handler; the secret reply did');
 });

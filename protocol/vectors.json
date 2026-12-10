@@ -93,5 +93,114 @@
 		"apiPub": "31e0303fd6418d2f8c0e78b91f22e8caed0fbe48656dcf4767e4834f701b8f62",
 		"uiPub": "6bc3822a2aa7f4e6981d6538692b3cdf3e6df9eea6ed269eb41d93c22757b75a",
 		"words": "pheasant freedom allow glitter artist spellbind"
+	},
+	"scanner": {
+		"hits": [
+			{
+				"parts": [
+					"-----BEGIN OPENSSH PRIV",
+					"ATE KEY-----"
+				],
+				"pattern": "pem-private-key"
+			},
+			{
+				"parts": [
+					"-----BEGIN RSA PRIV",
+					"ATE KEY-----"
+				],
+				"pattern": "pem-private-key"
+			},
+			{
+				"parts": [
+					"AKIAQ7ZK3M",
+					"2PX9RW4T6V"
+				],
+				"pattern": "aws-access-key"
+			},
+			{
+				"parts": [
+					"ghp_aB3dE5fG7hJ9kL1m",
+					"N3pQ5rS7tU9vW1xY3zA5"
+				],
+				"pattern": "github-token"
+			},
+			{
+				"parts": [
+					"github_pat_11ABCDEFG0123456789_abcdefg",
+					"hijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS"
+				],
+				"pattern": "github-token"
+			},
+			{
+				"parts": [
+					"sk-ant-api03-Zx8Y",
+					"w7Vu6Ts5Rq4Po3Nm2"
+				],
+				"pattern": "anthropic-key"
+			},
+			{
+				"parts": [
+					"sk-proj-Ab1Cd2Ef3Gh4Ij",
+					"5Kl6Mn7Op8Qr9St0Uv1Wx2"
+				],
+				"pattern": "openai-key"
+			},
+			{
+				"parts": [
+					"xoxb-12",
+					"3456789012-abcdefABCDEF"
+				],
+				"pattern": "slack-token"
+			},
+			{
+				"parts": [
+					"https://hooks.slack.com/services/T0000",
+					"0000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX"
+				],
+				"pattern": "slack-webhook"
+			},
+			{
+				"parts": [
+					"AIzaSyA1b2C3d4E5f6G",
+					"7h8I9j0K1l2M3n4O5p6Q"
+				],
+				"pattern": "google-api-key"
+			},
+			{
+				"parts": [
+					"sk_live_4eC39HqL",
+					"yjWDarjtT1zdp7dc"
+				],
+				"pattern": "stripe-live-key"
+			},
+			{
+				"parts": [
+					"npm_aB1cD2eF3gH4iJ5k",
+					"L6mN7oP8qR9sT0uV1wX2"
+				],
+				"pattern": "npm-token"
+			},
+			{
+				"parts": [
+					"API_TOKEN=q8Zr2Lm5Xv",
+					"9Tb3Nc7Wd1Hf6Jk4Pg0Ys"
+				],
+				"pattern": "generic-secret"
+			},
+			{
+				"parts": [
+					"\"password\": \"Tr0ub4dor",
+					"X3xKq9mZ2vL7pW5nB8cX1\""
+				],
+				"pattern": "generic-secret"
+			}
+		],
+		"misses": [
+			"public key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+			"token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"sk-short",
+			"the key is in the vault",
+			"commit 9fceb02d0ae598e95dc970b74767f19372d61af8"
+		]
 	}
 }

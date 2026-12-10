@@ -235,3 +235,22 @@ test('output full of control characters still fits: pieces are measured as JSON,
 	assert.equal(t.sent.at(-1)?.error, undefined, 'the run did not fail on a message too large');
 	assert.equal(t.sent.filter(m => m.t === 'print').map(m => m.text).join(''), text);
 });
+
+test('a run the secret scanner stopped ends at once as blocked; its later output goes nowhere; a blocked run line never starts', async () => {
+	let print: ((t: string) => void) | undefined;
+	let finish: (() => void) | undefined;
+	const t = setup((_line, io) => new Promise<void>(r => ((print = io.print), (finish = r))));
+	t.ch.handlers.run!({t: 'run', id: 'r', line: 'x'}, t.s);
+	await tick();
+	assert.equal(t.ch.blocked(t.s.device, {t: 'print', id: 'r'}, 'anthropic-key'), true);
+	print!('more');
+	finish!();
+	await tick();
+	assert.deepEqual(
+		t.sent.map(m => [m.t, (m.error as {kind?: string} | undefined)?.kind]),
+		[['done', 'blocked']],
+	);
+	assert.equal(t.ch.blocked(t.s.device, {t: 'run', id: 'r9', line: 'k'}, 'aws-access-key'), true);
+	assert.match(String((t.sent.at(-1)?.error as {message: string}).message), /aws-access-key/);
+	assert.equal(t.ch.blocked(t.s.device, {t: 'catalog.list', id: 'c1'}, 'x'), false);
+});
