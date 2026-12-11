@@ -124,9 +124,10 @@ export type CommandContext = {
 
 /**
  * A view the yena app shows for a command run over the link. `chat`: chat's view on the chat in the service, `data` being
- * `{provider, req}` as the chat host's `open` frame takes them (the module checks them in the app).
+ * `{provider, req}` as the chat host's `open` frame takes them (the module checks them in the app). `module`: one of a
+ * module's views from its `ui` bundle, `data` being `{module, view, props?}`.
  */
-export type ViewSpec = {kind: 'chat'; data: Record<string, unknown>};
+export type ViewSpec = {kind: 'chat' | 'module'; data: Record<string, unknown>};
 
 export type PromptKind = 'text' | 'secret' | 'typed' | 'choice';
 /** `typed`: the user types `expect` to confirm (e.g. reset); `choice`: one of `choices`; `secret` is never shown or kept. */
@@ -413,7 +414,21 @@ export type PluginHost = {
 	registerRulesProvider?: (provider: RulesProvider) => RulesHostAccess;
 	/** The host's web server (it listens only in the service). */
 	server?: ModuleServer;
+	/** The calls this module's views make from a yena app (`call` frames); the last registration wins. */
+	registerUi?: (calls: UiCalls) => void;
 };
+
+/** A module's calls from its views in a yena app: each takes the view's argument (JSON) and returns JSON (or nothing). */
+export type UiCalls = Record<string, (arg: unknown) => unknown>;
+
+/** What a module's view gets in a yena app: its props from the command (JSON), its module's calls, and its mount. */
+export type UiViewProps = {props: unknown; call: (op: string, arg?: unknown) => Promise<unknown>; control: MountControl};
+
+/**
+ * A module's `ui` file, bundled by the service and run in a yena app: its views by name. It imports react, ink, its own
+ * files and core's kit (`core/src/kit/ui.js`); the app gives it its own copies of those.
+ */
+export type UiModule = {views: Record<string, (p: UiViewProps) => UiElement>};
 
 export type ServerState = 'stopped' | 'starting' | 'running' | 'busy' | 'failed';
 export type ServerStatus = {state: ServerState; port?: number; baseUrl?: string; error?: string; since?: number};

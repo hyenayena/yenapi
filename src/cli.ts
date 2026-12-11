@@ -27,6 +27,7 @@ import {createLinkEndpoint} from './link/endpoint.js';
 import {createCatalogChannel} from './link/channels/catalog.js';
 import {createChatChannel} from './link/channels/chat.js';
 import {createRunChannel} from './link/channels/run.js';
+import {createModulesChannel} from './link/channels/modules.js';
 import {createTermChannel} from './link/channels/term.js';
 import {createTerminalCommand} from './link/terminal-command.js';
 import {LinkSessions, type ChannelHandler} from './link/session.js';
@@ -175,7 +176,12 @@ let uiCatalog: UiCatalogProvider | undefined;
 const termChannel = createTermChannel({session: device => linkSessions.get(device), log: logger.child('link')});
 const runChannel = createRunChannel({session: device => linkSessions.get(device), runner: () => lineRunner, log: logger.child('link'), terminal: termChannel.open});
 const chatChannel = createChatChannel({socketPath: () => path.join(serviceDir(), 'chat.sock'), session: device => linkSessions.get(device), log: logger.child('link')});
-const linkHandlers: Record<string, ChannelHandler> = {...runChannel.handlers, ...chatChannel.handlers, ...termChannel.handlers, ...createCatalogChannel(() => uiCatalog)};
+// The modules' views for a yena app: built from their `ui` files on request; their calls reach the module that registered them.
+const modulesChannel = createModulesChannel({
+	modules: async () => (await resolveModules()).modules.map(m => ({name: m.manifest.name, version: m.manifest.version, dir: m.dir, ...(m.manifest.ui !== undefined && {ui: m.manifest.ui})})),
+	log: logger.child('link'),
+});
+const linkHandlers: Record<string, ChannelHandler> = {...runChannel.handlers, ...chatChannel.handlers, ...termChannel.handlers, ...createCatalogChannel(() => uiCatalog), ...modulesChannel.handlers};
 const linkSessions = new LinkSessions({
 	version: await hostVersion(),
 	log: logger.child('link'),
@@ -278,6 +284,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		credentials,
 		rules: rulesAccess(build),
 		server: hostServer,
+		ui: modulesChannel,
 	});
 	if (!rulesSlot.current() && serveMode) {
 		logger.warn('rules module not loaded');

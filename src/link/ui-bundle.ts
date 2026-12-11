@@ -1,0 +1,66 @@
+import {createHash} from 'node:crypto';
+import {builtinModules} from 'node:module';
+import path from 'node:path';
+
+/** A module's views bundled for a yena app: CommonJS code that `require`s only what the app gives it (SHARED, KIT). */
+export type UiBundle = {code: string; sha256: string; size: number};
+
+export const BUNDLE_BYTES = 8 * 1024 * 1024;
+/** What the app gives a bundle: its own react and ink, so the views draw in its tree. */
+export const SHARED = ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'ink'] as const;
+/** core's kit as the app's core has it (the bundle's `require` name). */
+export const KIT = 'yena:kit';
+const KIT_FILE = /^core\/src\/kit\/ui\.(js|ts)$/;
+const BUILTIN = new Set([...builtinModules, ...builtinModules.map(m => `node:${m}`)]);
+
+type Esbuild = typeof import('esbuild');
+
+/**
+ * Bundles a module's `ui` file (`entry`, inside `moduleDir`). Its own files and its packages go in; react, ink and core's
+ * kit stay outside for the app to give; node's modules and any other file outside the module are refused, so the views
+ * reach the server only through their calls.
+ */
+export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbuild): Promise<UiBundle> {
+	const build = esbuild ?? (await import('esbuild'));
+	const root = path.resolve(moduleDir);
+	const modulesRoot = path.dirname(root);
+	const inside = (file: string): boolean => file === root || file.startsWith(root + path.sep);
+	const result = await build.build({
+		entryPoints: [path.join(root, entry)],
+		absWorkingDir: root,
+		bundle: true,
+		write: false,
+		format: 'cjs',
+		platform: 'neutral',
+		mainFields: ['module', 'main'],
+		target: 'es2022',
+		jsx: 'automatic',
+		legalComments: 'none',
+		logLevel: 'silent',
+		plugins: [
+			{
+				name: 'yena-ui',
+				setup(b) {
+					b.onResolve({filter: /.*/}, args => {
+						if (args.kind === 'entry-point') return undefined;
+						const spec = args.path;
+						if ((SHARED as readonly string[]).includes(spec)) return {path: spec, external: true};
+						if (BUILTIN.has(spec)) return {errors: [{text: `"${spec}": a module's views run in the yena app; they reach the server through their calls, not node's modules`}]};
+						if (!spec.startsWith('.') && !path.isAbsolute(spec)) return undefined;
+						const file = path.resolve(args.resolveDir, spec);
+						const rel = path.relative(modulesRoot, file).split(path.sep).join('/');
+						if (KIT_FILE.test(rel)) return {path: KIT, external: true};
+						if (inside(file)) return undefined;
+						return {errors: [{text: `"${spec}": a module's views import their own files, react, ink and core's kit (core/src/kit/ui.js) only`}]};
+					});
+				},
+			},
+		],
+	});
+	const out = result.outputFiles?.[0];
+	if (!out) throw new Error('the ui bundle came out empty');
+	const code = out.text;
+	const size = Buffer.byteLength(code);
+	if (size > BUNDLE_BYTES) throw new Error(`the ui bundle is ${size} bytes; at most ${BUNDLE_BYTES}`);
+	return {code, size, sha256: createHash('sha256').update(code).digest('hex')};
+}

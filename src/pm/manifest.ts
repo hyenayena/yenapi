@@ -16,6 +16,8 @@ export type Manifest = {
 	entry?: string;
 	install?: string;
 	headless?: string;
+	/** The module's views for a yena app: a file the service bundles and sends to the app (the `modules` link channel). */
+	ui?: string;
 	dependencies: Record<string, Dependency>;
 	credentials?: Record<string, CredentialAccess>;
 	export?: ModuleExportRules;
@@ -71,7 +73,7 @@ function validate(data: unknown): Manifest {
 	if (RESERVED_NAMES.has(m.name as string)) fail(`"name" "${m.name as string}" is reserved by yena`);
 	if (typeof m.version !== 'string' || !m.version) fail('"version" is required');
 
-	for (const key of ['description', 'runtime', 'entry', 'install', 'headless'] as const) {
+	for (const key of ['description', 'runtime', 'entry', 'install', 'headless', 'ui'] as const) {
 		if (m[key] !== undefined && typeof m[key] !== 'string') fail(`"${key}" must be a string`);
 	}
 
@@ -134,6 +136,7 @@ function validate(data: unknown): Manifest {
 		entry: m.entry as string | undefined,
 		install: m.install as string | undefined,
 		headless: m.headless as string | undefined,
+		...(m.ui !== undefined && {ui: m.ui as string}),
 		dependencies: deps,
 		credentials: Object.fromEntries(kinds) as Record<string, CredentialAccess>,
 		...(exportRules && {export: exportRules}),

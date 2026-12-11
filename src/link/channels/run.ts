@@ -12,7 +12,7 @@ const LABEL_CHARS = 200;
 const VALUE_BYTES = 16 * 1024;
 export const EDIT_BYTES = 1024 * 1024;
 export const VIEW_BYTES = 1024 * 1024;
-const VIEW_KINDS: readonly ViewSpec['kind'][] = ['chat'];
+const VIEW_KINDS: readonly ViewSpec['kind'][] = ['chat', 'module'];
 const MAX_CHOICES = 50;
 const FILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 export const SECRET_LOST = 'The connection dropped while the secret was on its way; run the command again';
@@ -191,7 +191,7 @@ export function createRunChannel(deps: RunChannelDeps) {
 			dialog,
 			view(spec: ViewSpec): Promise<void> {
 				const data = typeof spec === 'object' && spec !== null ? JSON.stringify(spec.data ?? null) : '';
-				if (!VIEW_KINDS.includes(spec?.kind) || !data.startsWith('{')) return Promise.reject(new Error('A view is a kind (chat) with its data as an object'));
+				if (!VIEW_KINDS.includes(spec?.kind) || !data.startsWith('{')) return Promise.reject(new Error('A view is a kind (chat or module) with its data as an object'));
 				if (Buffer.byteLength(data) > VIEW_BYTES) return Promise.reject(new Error('A view\'s data is at most 1 MiB'));
 				return ask<void>('view', q => {
 					const parts = chunks(data);

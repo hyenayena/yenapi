@@ -11,6 +11,7 @@ import type {
 	RulesHostAccess,
 	RulesLayout,
 	RulesProvider,
+	UiCalls,
 } from '../api.js';
 import type {CredentialBroker} from '../credentials.js';
 import type {HostServer} from '../server/server.js';
@@ -32,6 +33,8 @@ export type LoadPluginsOptions = {
 	credentials?: CredentialBroker;
 	rules?: {slot: RulesSlot; layout: () => Promise<RulesLayout>};
 	server?: HostServer;
+	/** Where a module's view calls go (the `modules` link channel). */
+	ui?: {register(module: string, calls: UiCalls): void};
 	importer?: (url: string) => Promise<unknown>;
 	timeoutMs?: number;
 };
@@ -105,6 +108,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<Command[]> 
 						},
 					}),
 				...(opts.server && {server: opts.server.forModule(manifest.name)}),
+				...(opts.ui && {registerUi: (calls: UiCalls) => opts.ui!.register(manifest.name, calls)}),
 			};
 			const commands = validate(await withTimeout(Promise.resolve().then(() => plugin(host)), timeoutMs));
 			for (const c of commands) {

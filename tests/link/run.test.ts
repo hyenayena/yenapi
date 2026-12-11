@@ -232,10 +232,10 @@ test('view: the app shows it until the user leaves; its data goes in pieces; the
 	assert.equal(result.error, undefined);
 	t.ch.handlers.viewed!({t: 'viewed', id: 'r', q: 'q2', error: 'This app has no view'}, t.s);
 	await tick();
-	assert.equal((result.error as Error).message, 'This app has no view');
+	assert.equal((result.error as unknown as Error).message, 'This app has no view');
 
 	const bad = setup(async (_line, io) => {
-		await assert.rejects(io.view!({kind: 'gallery' as 'chat', data: {}}), /a kind \(chat\)/);
+		await assert.rejects(io.view!({kind: 'gallery' as 'chat', data: {}}), /a kind \(chat or module\)/);
 		await assert.rejects(io.view!({kind: 'chat', data: {big: 'x'.repeat(1024 * 1024)}}), /at most 1 MiB/);
 	});
 	bad.ch.handlers.run!({t: 'run', id: 'r', line: 'x'}, bad.s);

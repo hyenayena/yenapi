@@ -18,6 +18,7 @@
     "check": "npm run typecheck && npm test && npm run typecheck:modules && npm run test:modules"
   },
   "dependencies": {
+    "esbuild": "^0.28.2",
     "ink": "^8.0.0",
     "react": "^19.3.1",
     "tsx": "^4.23.15"
