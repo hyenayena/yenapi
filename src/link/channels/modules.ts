@@ -1,3 +1,4 @@
+import {stat} from 'node:fs/promises';
 import type {Logger, UiCalls} from '../../api.js';
 import {ProtocolError, type ChannelHandler, type LinkSession, type Message} from '../session.js';
 import {bundleUi, type UiBundle} from '../ui-bundle.js';
@@ -28,20 +29,49 @@ const only = (m: Message, keys: readonly string[]): void => {
 
 const errorText = (err: unknown): string => String((err as {message?: unknown} | null)?.message ?? err).slice(0, ERROR_CHARS);
 
+/** What the files that went into a bundle look like now (size and change time of each); undefined when one is gone. */
+async function stampOf(inputs: readonly string[]): Promise<string | undefined> {
+	try {
+		const all = await Promise.all(inputs.map(async f => {
+			const st = await stat(f);
+			return `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+		}));
+		return all.join('|');
+	} catch {
+		return undefined;
+	}
+}
+
+type Kept = {key: string; bundle: UiBundle; stamp?: string};
+
 /**
  * The modules channel: the modules with views for a yena app and their bundles (built here from each module's `ui`
- * file, again for each list, so a change on disk shows without a new version), and the views' calls to their modules.
+ * file; a built one is kept while none of the files that went in changed, so a change on disk shows without a new
+ * version and an unchanged module is not built again), and the views' calls to their modules.
  */
 export function createModulesChannel(deps: ModulesChannelDeps) {
 	const bundle = deps.bundle ?? bundleUi;
 	const calls = new Map<string, UiCalls>();
-	const built = new Map<string, UiBundle>();
+	const built = new Map<string, Kept>();
+	const building = new Map<string, Promise<UiBundle>>();
 	const pending = new Map<string, number>();
 
-	const build = async (m: UiModuleInfo): Promise<UiBundle> => {
-		const b = await bundle(m.dir, m.ui!);
-		built.set(m.name, b);
-		return b;
+	/** The module's bundle: the kept one while its files are as they were, else built again (once, however many ask). */
+	const build = (m: UiModuleInfo): Promise<UiBundle> => {
+		const key = `${m.dir}\0${m.ui}\0${m.version}`;
+		const running = building.get(m.name);
+		if (running) return running;
+		const job = (async () => {
+			const kept = built.get(m.name);
+			if (kept?.key === key && kept.stamp !== undefined && (await stampOf(kept.bundle.inputs ?? [])) === kept.stamp) return kept.bundle;
+			const b = await bundle(m.dir, m.ui!);
+			// Stamped after the build: a file changed while it ran shows as changed next time.
+			const stamp = b.inputs && b.inputs.length > 0 ? await stampOf(b.inputs) : undefined;
+			built.set(m.name, {key, bundle: b, ...(stamp !== undefined && {stamp})});
+			return b;
+		})().finally(() => building.delete(m.name));
+		building.set(m.name, job);
+		return job;
 	};
 
 	const list: ChannelHandler = (m, session) => {
@@ -49,20 +79,21 @@ export function createModulesChannel(deps: ModulesChannelDeps) {
 		if (typeof m.id !== 'string' || !ID.test(m.id)) throw new ProtocolError('bad modules');
 		const id = m.id;
 		void (async () => {
-			const out: object[] = [];
-			for (const mod of await deps.modules()) {
-				if (mod.ui === undefined) {
-					out.push({name: mod.name, version: mod.version});
-					continue;
-				}
-				try {
-					const b = await build(mod);
-					out.push({name: mod.name, version: mod.version, ui: {sha256: b.sha256, size: b.size}});
-				} catch (err) {
-					deps.log.warn('module ui not bundled', {module: mod.name, error: errorText(err)});
-					out.push({name: mod.name, version: mod.version, uiError: errorText(err)});
-				}
-			}
+			const mods = await deps.modules();
+			for (const name of built.keys()) if (!mods.some(x => x.name === name && x.ui !== undefined)) built.delete(name);
+			// Built side by side: a list waits for the slowest module, not for all of them in turn.
+			const out = await Promise.all(
+				mods.map(async (mod): Promise<object> => {
+					if (mod.ui === undefined) return {name: mod.name, version: mod.version};
+					try {
+						const b = await build(mod);
+						return {name: mod.name, version: mod.version, ui: {sha256: b.sha256, size: b.size}};
+					} catch (err) {
+						deps.log.warn('module ui not bundled', {module: mod.name, error: errorText(err)});
+						return {name: mod.name, version: mod.version, uiError: errorText(err)};
+					}
+				}),
+			);
 			session.send({t: 'modules.list', id, modules: out});
 		})().catch(err => session.send({t: 'error', id, code: 'failed', message: errorText(err)}));
 	};
@@ -74,7 +105,7 @@ export function createModulesChannel(deps: ModulesChannelDeps) {
 		}
 		const {id, name, sha256} = m as unknown as {id: string; name: string; sha256: string};
 		void (async () => {
-			let b = built.get(name);
+			let b = built.get(name)?.bundle;
 			if (b?.sha256 !== sha256) {
 				const mod = (await deps.modules()).find(x => x.name === name && x.ui !== undefined);
 				b = mod ? await build(mod) : undefined;

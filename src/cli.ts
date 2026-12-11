@@ -24,10 +24,11 @@ import {loadableModules} from './pm/versions.js';
 import {connectService, restartingServiceAfterChange, serviceDir, startServiceServer, type ServiceConnection} from './service.js';
 import {createLinkCommand} from './link/command.js';
 import {createLinkEndpoint} from './link/endpoint.js';
-import {createCatalogChannel} from './link/channels/catalog.js';
+import {createCatalogChannel, withAutostart} from './link/channels/catalog.js';
 import {createChatChannel} from './link/channels/chat.js';
 import {createRunChannel} from './link/channels/run.js';
 import {createModulesChannel} from './link/channels/modules.js';
+import {createNotices} from './link/channels/notices.js';
 import {createTermChannel} from './link/channels/term.js';
 import {createTerminalCommand} from './link/terminal-command.js';
 import {LinkSessions, type ChannelHandler} from './link/session.js';
@@ -37,7 +38,7 @@ import {readServerConfig} from './server/config.js';
 import {clientAddress} from './server/proxy.js';
 import {createHostServer} from './server/server.js';
 import {createUpdateCommand} from './update-command.js';
-import {startUpdateCheck} from './updates.js';
+import {NOTICE_TOPIC, startUpdateCheck} from './updates.js';
 
 const CORE = 'core';
 // The status bin/serve starts the service again on at once (the same as a reload).
@@ -181,6 +182,8 @@ const modulesChannel = createModulesChannel({
 	modules: async () => (await resolveModules()).modules.map(m => ({name: m.manifest.name, version: m.manifest.version, dir: m.dir, ...(m.manifest.ui !== undefined && {ui: m.manifest.ui})})),
 	log: logger.child('link'),
 });
+// What the monolith's console showed on its own (updates offered, notices), sent to the yena apps.
+const linkNotices = createNotices({sessions: () => linkSessions.all(), log: logger.child('link')});
 const linkHandlers: Record<string, ChannelHandler> = {...runChannel.handlers, ...chatChannel.handlers, ...termChannel.handlers, ...createCatalogChannel(() => uiCatalog), ...modulesChannel.handlers};
 const linkSessions = new LinkSessions({
 	version: await hostVersion(),
@@ -192,7 +195,8 @@ const linkSessions = new LinkSessions({
 		else runChannel.blocked(session.device, m, pattern);
 	},
 	stillPaired: auth => linkStore?.byKey(auth.transport.remoteStatic)?.name === auth.device,
-	onFresh: session => {
+	onFresh: (session, _previous, started) => {
+		linkNotices.onFresh(session, started);
 		runChannel.onFresh(session);
 		chatChannel.onFresh(session);
 		termChannel.onFresh(session);
@@ -305,8 +309,12 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 	if (serveMode) {
 		// The checkout the user updates on the server: the dev working copy, the root in dev mode, or the container's copy.
 		checkoutsNow = [build.root?.workCopy, root, '/workplace/yenapi'].filter((d): d is string => typeof d === 'string');
-		const updates = await startUpdateCheck({stateDir, checkouts: checkoutsNow, events, log: logger.child('updates')}).catch(() => undefined);
-		if (updates) logger.info('updates offered', {text: updates.text});
+		events.on(NOTICE_TOPIC, payload => linkNotices.notice(payload));
+		const updates = await startUpdateCheck({stateDir, checkouts: checkoutsNow, events, log: logger.child('updates'), onAlert: a => linkNotices.setAlerts(a ? [a] : [])}).catch(() => undefined);
+		if (updates) {
+			logger.info('updates offered', {text: updates.text});
+			linkNotices.setAlerts([updates]);
+		}
 		return runService(mod.default, yena, manifest);
 	}
 	await markReady();
@@ -323,7 +331,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 /** The service: core starts the service commands and hands over its handler; the socket keeps the process alive. */
 async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0], manifest: Manifest) {
 	let handler: ServiceHandler | undefined;
-	await main(yena, {args: [], serve: {listen: h => void (handler = h), lines: r => void (lineRunner = r), catalog: p => void (uiCatalog = p)}});
+	await main(yena, {args: [], serve: {listen: h => void (handler = h), lines: r => void (lineRunner = r), catalog: p => void (uiCatalog = withAutostart(p, yena.commands))}});
 	if (!handler) throw new Error(`${CORE} ${manifest.version} cannot run as the background service; update it with: mod update ${CORE}`);
 	const log = logger.child('service');
 	// A restart (asked by a console run or by update) ends the process; bin/serve starts it again at once.

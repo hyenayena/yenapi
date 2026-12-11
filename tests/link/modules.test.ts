@@ -102,3 +102,47 @@ test('a view\'s call reaches the module that registered it; unknown calls, error
 	assert.match(String(by('c5')?.error), /module "other" has no call/);
 	assert.throws(() => ch.handlers.call!({t: 'call', id: 'c6', module: 'task', op: 'save', extra: 1}, s), ProtocolError);
 });
+
+test('a bundle is built again only when a file that went into it changed; modules build side by side', async () => {
+	put('note/src/ui/view.ts', "export const view = () => 'one';\n");
+	put('note/src/ui/app.ts', "import {view} from './view.js';\nexport default {views: {view}};\n");
+	put('memo/src/ui/app.ts', "export default {views: {memo: () => 'memo'}};\n");
+	let builds = 0;
+	let running = 0;
+	let most = 0;
+	const counted = async (dir: string, entry: string) => {
+		builds++;
+		most = Math.max(most, ++running);
+		try {
+			return await bundleUi(dir, entry);
+		} finally {
+			running--;
+		}
+	};
+	const mods: UiModuleInfo[] = [
+		{name: 'note', version: '1.0.0', dir: path.join(root, 'note'), ui: 'src/ui/app.ts'},
+		{name: 'memo', version: '1.0.0', dir: path.join(root, 'memo'), ui: 'src/ui/app.ts'},
+	];
+	const ch = createModulesChannel({modules: async () => mods, log: noopLog, bundle: counted});
+	const {s, sent} = fakeSession();
+	const list = async (id: string) => {
+		ch.handlers.modules!({t: 'modules', id}, s);
+		for (let i = 0; i < 200 && !sent.some(m => m.id === id); i++) await tick();
+		return (sent.find(m => m.id === id) as unknown as {modules: {name: string; ui: {sha256: string}}[]}).modules;
+	};
+	const first = await list('l1');
+	assert.equal(builds, 2);
+	assert.equal(most, 2, 'both modules build at once');
+	const second = await list('l2');
+	assert.equal(builds, 2, 'nothing changed: nothing is built');
+	assert.deepEqual(second, first);
+	await new Promise(r => setTimeout(r, 20));
+	put('note/src/ui/view.ts', "export const view = () => 'two';\n");
+	const third = await list('l3');
+	assert.equal(builds, 3, 'only the changed module is built again');
+	assert.notEqual(third[0]!.ui.sha256, first[0]!.ui.sha256);
+	assert.equal(third[1]!.ui.sha256, first[1]!.ui.sha256);
+	ch.handlers.bundle!({t: 'bundle', id: 'b1', name: 'note', sha256: third[0]!.ui.sha256}, s);
+	for (let i = 0; i < 100 && !sent.some(m => m.id === 'b1' && m.t === 'bundle.done'); i++) await tick();
+	assert.equal(builds, 3, 'the bundle sent is the one kept');
+});

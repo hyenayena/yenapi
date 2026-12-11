@@ -238,8 +238,11 @@ export type SessionsOptions = Omit<SessionDeps, 'now'> & {
 	stillPaired?: (auth: Authenticated) => boolean;
 	/** A connection joined the device's session (fresh or resumed): unkept messages on the way may be lost. */
 	onAttach?: (session: LinkSession) => void;
-	/** A new session started (first connection, or a resume that could not go on): channels drop their state. */
-	onFresh?: (session: LinkSession, previous: LinkSession | undefined) => void;
+	/**
+	 * A new session started (first connection, or a resume that could not go on): channels drop their state.
+	 * `started`: the ui asked for no session to resume (it has just started).
+	 */
+	onFresh?: (session: LinkSession, previous: LinkSession | undefined, started: boolean) => void;
 };
 
 /** One session per device; an authenticated connection sends its hello and joins it. */
@@ -255,6 +258,12 @@ export class LinkSessions {
 
 	get(device: string): LinkSession | undefined {
 		return this.#byDevice.get(device);
+	}
+
+	/** Every device's session not yet gone for good. */
+	*all(): Iterable<LinkSession> {
+		const now = this.#now();
+		for (const s of this.#byDevice.values()) if (!s.expired(now)) yield s;
 	}
 
 	/** The connection's first message must be the hello, within 5 s; then it joins or starts the session. */
@@ -286,7 +295,7 @@ export class LinkSessions {
 			previous?.close(CLOSE_REPLACED);
 			session = new LinkSession(auth.device, {version: this.#opts.version, log: this.#opts.log, now: this.#now, handlerFor: this.#opts.handlerFor, ...(this.#opts.onBlocked && {onBlocked: this.#opts.onBlocked})});
 			this.#byDevice.set(auth.device, session);
-			this.#opts.onFresh?.(session, previous);
+			this.#opts.onFresh?.(session, previous, hello.session === undefined);
 		}
 		session.info = {ui: hello.ui, platform: hello.platform, arch: hello.arch};
 		session.attach({ws, auth}, resume ? (hello.acked ?? 0) : undefined);

@@ -1,4 +1,4 @@
-import type {UiCatalogProvider} from '../../api.js';
+import type {Command, UiCatalogProvider} from '../../api.js';
 import {ProtocolError, type ChannelHandler, type LinkSession, type Message} from '../session.js';
 
 const ID = /^[A-Za-z0-9-]{1,32}$/;
@@ -32,4 +32,20 @@ export function createCatalogChannel(provider: () => UiCatalogProvider | undefin
 		parts.forEach((commands, i) => session.send({t: 'catalog.list', id, commands, ...(i < parts.length - 1 && {more: true})}));
 	};
 	return {catalog: list};
+}
+
+/**
+ * Marks the commands a console runs when it starts (`autostart`, e.g. the chat, which opens at the start as in the
+ * monolith's window): the window's own, not the service's (web, doer, scheduler start in the service itself).
+ */
+export function withAutostart(provider: UiCatalogProvider, commands: readonly Command[]): UiCatalogProvider {
+	const starts = (name: unknown): boolean =>
+		commands.some(c => {
+			try {
+				return c.name === name && c.autostart === true && c.service !== true;
+			} catch {
+				return false;
+			}
+		});
+	return () => provider().map(e => (starts((e as {name?: unknown}).name) ? {...e, autostart: true} : e));
 }

@@ -2,8 +2,11 @@ import {createHash} from 'node:crypto';
 import {builtinModules} from 'node:module';
 import path from 'node:path';
 
-/** A module's views bundled for a yena app: CommonJS code that `require`s only what the app gives it (SHARED, KIT). */
-export type UiBundle = {code: string; sha256: string; size: number};
+/**
+ * A module's views bundled for a yena app: CommonJS code that `require`s only what the app gives it (SHARED, KIT).
+ * `inputs`: the absolute paths of the files that went in, so a cache can tell when it must build again.
+ */
+export type UiBundle = {code: string; sha256: string; size: number; inputs?: string[]};
 
 export const BUNDLE_BYTES = 8 * 1024 * 1024;
 /** What the app gives a bundle: its own react and ink, so the views draw in its tree. */
@@ -40,6 +43,7 @@ export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbui
 		jsx: 'automatic',
 		legalComments: 'none',
 		logLevel: 'silent',
+		metafile: true,
 		plugins: [
 			{
 				name: 'yena-ui',
@@ -66,5 +70,6 @@ export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbui
 	const code = out.text;
 	const size = Buffer.byteLength(code);
 	if (size > BUNDLE_BYTES) throw new Error(`the ui bundle is ${size} bytes; at most ${BUNDLE_BYTES}`);
-	return {code, size, sha256: createHash('sha256').update(code).digest('hex')};
+	const inputs = Object.keys(result.metafile?.inputs ?? {}).map(f => path.resolve(root, f));
+	return {code, size, sha256: createHash('sha256').update(code).digest('hex'), inputs};
 }

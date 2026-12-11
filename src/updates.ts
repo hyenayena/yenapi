@@ -198,6 +198,8 @@ export type StartDeps = {
 	env?: Readonly<Record<string, string | undefined>>;
 	now?: () => number;
 	delayMs?: number;
+	/** The report found in the background: its alert, or undefined when nothing is offered any more. */
+	onAlert?: (alert: StartupAlert | undefined) => void;
 	git?: Git;
 	modules?: CheckDeps['modules'];
 };
@@ -218,6 +220,7 @@ export async function startUpdateCheck(deps: StartDeps): Promise<StartupAlert | 
 				await writeReport(deps.stateDir, r);
 				deps.log.info('update check done', {yenapi: r.yenapi !== undefined, modules: r.modules.length, failed: r.failed});
 				const notice = updateNotice(r);
+				deps.onAlert?.(notice);
 				if (notice) deps.events.emit(NOTICE_TOPIC, notice);
 			} catch (err) {
 				deps.log.warn('update check failed', {err});
