@@ -118,7 +118,15 @@ export type CommandContext = {
 	terminal?: (spec: TerminalSpec) => Promise<TerminalExit>;
 	/** Set for a ui's run: questions the yena app asks the user while the command runs (no views over the link). */
 	dialog?: Dialog;
+	/** Set for a ui's run: a view the yena app shows (its own code, fed with `spec`); resolves when the user leaves it. */
+	view?: (spec: ViewSpec) => Promise<void>;
 };
+
+/**
+ * A view the yena app shows for a command run over the link. `chat`: chat's view on the chat in the service, `data` being
+ * `{provider, req}` as the chat host's `open` frame takes them (the module checks them in the app).
+ */
+export type ViewSpec = {kind: 'chat'; data: Record<string, unknown>};
 
 export type PromptKind = 'text' | 'secret' | 'typed' | 'choice';
 /** `typed`: the user types `expect` to confirm (e.g. reset); `choice`: one of `choices`; `secret` is never shown or kept. */
@@ -448,6 +456,7 @@ export type LineIo = {
 	copyToClipboard?(text: string): boolean;
 	terminal?(spec: TerminalSpec): Promise<TerminalExit>;
 	dialog?: Dialog;
+	view?(spec: ViewSpec): Promise<void>;
 };
 
 /** Runs one console line for a paired ui in the service: any command, as if the user typed it in the console. */

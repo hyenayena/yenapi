@@ -1,4 +1,4 @@
-import type {Dialog, LineRunner, Logger, PromptRequest, StyledBlock, TerminalExit, TerminalSpec} from '../../api.js';
+import type {Dialog, LineRunner, Logger, PromptRequest, StyledBlock, TerminalExit, TerminalSpec, ViewSpec} from '../../api.js';
 import {ProtocolError, type ChannelHandler, type LinkSession, type Message} from '../session.js';
 
 export const MAX_RUNS = 16;
@@ -11,6 +11,8 @@ const QUESTION_CHARS = 600;
 const LABEL_CHARS = 200;
 const VALUE_BYTES = 16 * 1024;
 export const EDIT_BYTES = 1024 * 1024;
+export const VIEW_BYTES = 1024 * 1024;
+const VIEW_KINDS: readonly ViewSpec['kind'][] = ['chat'];
 const MAX_CHOICES = 50;
 const FILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 export const SECRET_LOST = 'The connection dropped while the secret was on its way; run the command again';
@@ -26,7 +28,7 @@ export type RunChannelDeps = {
 
 type Question = {
 	q: string;
-	kind: 'ask' | 'prompt' | 'edit';
+	kind: 'ask' | 'prompt' | 'edit' | 'view';
 	prompt?: PromptRequest;
 	/** Sent again to a fresh session (the app dropped what it showed). */
 	frames: Message[];
@@ -187,6 +189,15 @@ export function createRunChannel(deps: RunChannelDeps) {
 			},
 			...(deps.terminal && {terminal: (spec: TerminalSpec) => deps.terminal!(device, spec, run.controller.signal, id)}),
 			dialog,
+			view(spec: ViewSpec): Promise<void> {
+				const data = typeof spec === 'object' && spec !== null ? JSON.stringify(spec.data ?? null) : '';
+				if (!VIEW_KINDS.includes(spec?.kind) || !data.startsWith('{')) return Promise.reject(new Error('A view is a kind (chat) with its data as an object'));
+				if (Buffer.byteLength(data) > VIEW_BYTES) return Promise.reject(new Error('A view\'s data is at most 1 MiB'));
+				return ask<void>('view', q => {
+					const parts = chunks(data);
+					return parts.map((part, i) => ({t: 'view', id, q, kind: spec.kind, data: part, ...(i < parts.length - 1 && {more: true})}));
+				});
+			},
 			copyToClipboard(text: string): boolean {
 				if (jsonBytes(text) > CHUNK) return false;
 				out({t: 'clipboard', id, text});
@@ -258,7 +269,17 @@ export function createRunChannel(deps: RunChannelDeps) {
 		if (m.more !== true) question.resolve(question.edited);
 	};
 
-	const handlers: Record<string, ChannelHandler> = {run: start, cancel, answer, reply, edited};
+	/** The app left a view: `error` when it could not show it. */
+	const viewed: ChannelHandler = (m, session) => {
+		only(m, ['t', 'id', 'q', 'error']);
+		if (m.error !== undefined && (typeof m.error !== 'string' || m.error.length > ERROR_CHARS)) throw new ProtocolError('bad viewed');
+		const question = waiting(m, session, 'view');
+		if (!question) return;
+		if (m.error !== undefined) question.reject(new Error(m.error as string));
+		else question.resolve(undefined);
+	};
+
+	const handlers: Record<string, ChannelHandler> = {run: start, cancel, answer, reply, edited, viewed};
 	return {
 		handlers,
 		/** A fresh session: runs still going are announced as lost (their output goes on from here); their open questions are asked again. */

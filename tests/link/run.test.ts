@@ -207,6 +207,42 @@ test('edit: the text goes in pieces, the edited text comes back whole; at most 1
 	assert.match(String((bad.result.error as Error).message), /file name/);
 });
 
+test('view: the app shows it until the user leaves; its data goes in pieces; the app\'s error ends it', async () => {
+	const data = {provider: 'claude', req: {origin: 'user', fresh: true}, send: 'x'.repeat(100_000)};
+	const result: {value?: unknown; error?: unknown} = {};
+	const t = setup(async (_line, io) => {
+		try {
+			result.value = await io.view!({kind: 'chat', data});
+			await io.view!({kind: 'chat', data: {provider: 'x'}});
+		} catch (err) {
+			result.error = err;
+		}
+	});
+	t.ch.handlers.run!({t: 'run', id: 'r', line: 'chat'}, t.s);
+	await tick();
+	const parts = t.sent.filter(m => m.t === 'view');
+	assert.ok(parts.length > 1);
+	assert.ok(parts.every(m => m.kind === 'chat' && m.q === 'q1'));
+	assert.deepEqual(JSON.parse(parts.map(m => m.data).join('')), data);
+	assert.throws(() => t.ch.handlers.reply!({t: 'reply', id: 'r', q: 'q1', value: 'x'}, t.s), /another kind/);
+	assert.throws(() => t.ch.handlers.viewed!({t: 'viewed', id: 'r', q: 'q1', error: 5}, t.s), ProtocolError);
+	t.ch.handlers.viewed!({t: 'viewed', id: 'r', q: 'q1'}, t.s);
+	await tick();
+	assert.equal(result.value, undefined);
+	assert.equal(result.error, undefined);
+	t.ch.handlers.viewed!({t: 'viewed', id: 'r', q: 'q2', error: 'This app has no view'}, t.s);
+	await tick();
+	assert.equal((result.error as Error).message, 'This app has no view');
+
+	const bad = setup(async (_line, io) => {
+		await assert.rejects(io.view!({kind: 'gallery' as 'chat', data: {}}), /a kind \(chat\)/);
+		await assert.rejects(io.view!({kind: 'chat', data: {big: 'x'.repeat(1024 * 1024)}}), /at most 1 MiB/);
+	});
+	bad.ch.handlers.run!({t: 'run', id: 'r', line: 'x'}, bad.s);
+	await tick();
+	assert.ok(bad.sent.some(m => m.t === 'done' && m.error === undefined));
+});
+
 test('cancelling the run ends its open question; a fresh session asks again', async () => {
 	const r = dialogRun(d => d.ask('Sure?'));
 	await tick();
