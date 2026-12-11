@@ -11,6 +11,9 @@ export const SHARED = ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'i
 /** core's kit as the app's core has it (the bundle's `require` name). */
 export const KIT = 'yena:kit';
 const KIT_FILE = /^core\/src\/kit\/ui\.(js|ts)$/;
+/** core's text kit (widths, sanitising), which views use too. */
+export const TEXT = 'yena:text';
+const TEXT_FILE = /^core\/src\/kit\/text\.(js|ts)$/;
 const BUILTIN = new Set([...builtinModules, ...builtinModules.map(m => `node:${m}`)]);
 
 type Esbuild = typeof import('esbuild');
@@ -50,8 +53,9 @@ export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbui
 						const file = path.resolve(args.resolveDir, spec);
 						const rel = path.relative(modulesRoot, file).split(path.sep).join('/');
 						if (KIT_FILE.test(rel)) return {path: KIT, external: true};
+						if (TEXT_FILE.test(rel)) return {path: TEXT, external: true};
 						if (inside(file)) return undefined;
-						return {errors: [{text: `"${spec}": a module's views import their own files, react, ink and core's kit (core/src/kit/ui.js) only`}]};
+						return {errors: [{text: `"${spec}": a module's views import their own files, react, ink and core's kits (core/src/kit/ui.js, core/src/kit/text.js) only`}]};
 					});
 				},
 			},

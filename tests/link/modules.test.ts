@@ -6,7 +6,7 @@ import path from 'node:path';
 import {after, test} from 'node:test';
 import {createModulesChannel, type UiModuleInfo} from '../../src/link/channels/modules.js';
 import {LinkSession, ProtocolError, type Message} from '../../src/link/session.js';
-import {bundleUi, KIT} from '../../src/link/ui-bundle.js';
+import {bundleUi, KIT, TEXT} from '../../src/link/ui-bundle.js';
 
 const noopLog = {debug() {}, info() {}, warn() {}, error() {}, child: () => noopLog} as never;
 const root = mkdtempSync(path.join(tmpdir(), 'yena-ui-'));
@@ -18,9 +18,10 @@ const put = (rel: string, text: string): void => {
 };
 
 put('core/src/kit/ui.ts', 'export const TextField = () => null;\n');
+put('core/src/kit/text.ts', 'export const cellWidth = () => 1;\n');
 put('core/src/secret.ts', 'export const x = 1;\n');
 put('task/src/ui/kit.ts', "export {TextField} from '../../../core/src/kit/ui.js';\n");
-put('task/src/ui/form.tsx', "import {Text} from 'ink';\nimport {TextField} from './kit.js';\nimport type {Logger} from '../../../../src/api.js';\nexport const form = ({props}: {props: {title: string}}) => <Text>{props.title}{String(TextField)}</Text>;\n");
+put('task/src/ui/form.tsx', "import {Text} from 'ink';\nimport {TextField} from './kit.js';\nimport {cellWidth} from '../../../core/src/kit/text.js';\nimport type {Logger} from '../../../../src/api.js';\nexport const form = ({props}: {props: {title: string}}) => <Text>{props.title}{String(TextField)}{cellWidth()}</Text>;\n");
 put('task/src/ui/app.ts', "import {form} from './form.js';\nexport default {views: {form}};\n");
 put('bad/src/ui/app.ts', "import {readFileSync} from 'node:fs';\nexport default {views: {x: () => readFileSync}};\n");
 put('worse/src/ui/app.ts', "import {x} from '../../../core/src/secret.js';\nexport default {views: {x: () => x}};\n");
@@ -39,11 +40,12 @@ test('a module\'s ui bundles its own files; react, ink and core\'s kit stay for 
 	assert.match(b.code, /require\("ink"\)/);
 	assert.match(b.code, /require\("react\/jsx-runtime"\)/);
 	assert.ok(b.code.includes(`require("${KIT}")`));
+	assert.ok(b.code.includes(`require("${TEXT}")`));
 	assert.ok(!b.code.includes('TextField = () => null'), 'the kit is not copied in');
 	assert.equal(b.sha256, createHash('sha256').update(b.code).digest('hex'));
 	assert.equal(b.size, Buffer.byteLength(b.code));
 	await assert.rejects(bundleUi(path.join(root, 'bad'), 'src/ui/app.ts'), /run in the yena app/);
-	await assert.rejects(bundleUi(path.join(root, 'worse'), 'src/ui/app.ts'), /import their own files, react, ink and core's kit/);
+	await assert.rejects(bundleUi(path.join(root, 'worse'), 'src/ui/app.ts'), /import their own files, react, ink and core's kits/);
 });
 
 test('the modules list carries each ui\'s hash; a bundle comes in pieces with its hash; a stale hash is not found', async () => {
