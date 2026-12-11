@@ -169,6 +169,19 @@ export type SettingAction = {
 	label: string;
 	description?: string;
 	open: (control: MountControl) => UiElement;
+	/** For a yena app, where `open` cannot run: the console line that does the same (e.g. `account new`)… */
+	line?: string;
+	/** …or one text the app asks for and the service sets. */
+	text?: SettingText;
+};
+
+export type SettingText = {
+	label: string;
+	hint?: string;
+	maxLength?: number;
+	initial: () => string | Promise<string>;
+	/** Throws with the reason when the value is refused. */
+	set: (value: string) => void | Promise<void>;
 };
 
 export type SettingsTab = {
@@ -335,6 +348,8 @@ export type Yena = {
 	reload?: () => void;
 	// Set in a window (and a one-shot run) while the background service runs: the service commands go there.
 	service?: ServiceClient;
+	/** Set in yena's service: core's calls from a yena app (its settings), as a module's `registerUi`. */
+	registerUi?: (calls: UiCalls) => void;
 };
 
 /** A command a window sends to the background service. */

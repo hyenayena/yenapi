@@ -3,7 +3,7 @@ import {readFile, realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {register} from 'tsx/esm/api';
-import type {BuildInfo, HeadlessMain, LineRunner, Logger, ServiceHandler, UiCatalogProvider} from './api.js';
+import type {BuildInfo, HeadlessMain, LineRunner, Logger, ServiceHandler, UiCalls, UiCatalogProvider} from './api.js';
 import {createCredentialBroker} from './credentials.js';
 import {clearDevFailure, devLaunchTarget, publicDevFailure, errorFailure, isDevChild, reportReady, resetTerminal, runDevChild, writeDevFailure} from './dev-launch.js';
 import {createEventBus} from './events.js';
@@ -300,6 +300,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		modules: createModuleRegistry({hostVersion: build.version, log: logger.child('modules'), rules: rulesSlot.current}),
 		build,
 		...(service && {service}),
+		registerUi: (calls: UiCalls) => modulesChannel.register(manifest.name, calls),
 	};
 	if (serveMode) {
 		// The checkout the user updates on the server: the dev working copy, the root in dev mode, or the container's copy.
