@@ -17,7 +17,7 @@ export const SECRET_LOST = 'The connection dropped while the secret was on its w
 
 export type RunChannelDeps = {
 	/** Runs a program in a terminal the device's app shows (the term channel). */
-	terminal?: (device: string, spec: TerminalSpec, signal: AbortSignal) => Promise<TerminalExit>;
+	terminal?: (device: string, spec: TerminalSpec, signal: AbortSignal, run?: string) => Promise<TerminalExit>;
 	/** The device's current session: output goes there, also after a resume or a fresh session. */
 	session: (device: string) => LinkSession | undefined;
 	runner: () => LineRunner | undefined;
@@ -185,7 +185,7 @@ export function createRunChannel(deps: RunChannelDeps) {
 				}
 				flush();
 			},
-			...(deps.terminal && {terminal: (spec: TerminalSpec) => deps.terminal!(device, spec, run.controller.signal)}),
+			...(deps.terminal && {terminal: (spec: TerminalSpec) => deps.terminal!(device, spec, run.controller.signal, id)}),
 			dialog,
 			copyToClipboard(text: string): boolean {
 				if (jsonBytes(text) > CHUNK) return false;

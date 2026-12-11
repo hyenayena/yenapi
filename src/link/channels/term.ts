@@ -51,7 +51,7 @@ export function createTermChannel(deps: TermChannelDeps) {
 	timer.unref();
 
 	/** Runs `spec` in a terminal the device's app shows; resolves when the program ends. */
-	async function open(device: string, spec: TerminalSpec, signal?: AbortSignal): Promise<TerminalExit> {
+	async function open(device: string, spec: TerminalSpec, signal?: AbortSignal, run?: string): Promise<TerminalExit> {
 		if (terms.has(device)) throw Object.assign(new Error('A terminal is already open in the yena app; close it first'), {kind: 'failed'});
 		const session = deps.session(device);
 		if (!session) throw Object.assign(new Error('The yena app is not connected'), {kind: 'failed'});
@@ -66,7 +66,7 @@ export function createTermChannel(deps: TermChannelDeps) {
 					clearTimeout(timer);
 					resolve(s);
 				};
-				send({t: 'term', id: term.id, op: 'open'});
+				send({t: 'term', id: term.id, op: 'open', ...(run !== undefined && {run})});
 			});
 			if (signal?.aborted) return {signal: 'SIGHUP'};
 			const pty = spawn({...spec, cols: first.cols, rows: first.rows});

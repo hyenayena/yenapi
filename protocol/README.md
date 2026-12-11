@@ -65,7 +65,7 @@ Unknown keys or `t`, wrong types or a `seq` out of order are protocol errors: th
 
 ### term (programs that take over the terminal)
 - A command run from the ui asks for a terminal (`ctx.terminal`, e.g. the `terminal` command, a shell on the server); the api runs the program in a pseudo-terminal. One terminal per device at a time.
-- api → ui `{"t":"term","id","op":"open"}`; the ui puts its terminal in raw mode and answers `{"t":"term.size","id","cols","rows"}` (1..1000) within 10 s, again on every resize.
+- api → ui `{"t":"term","id","op":"open","run"?}` (`run`: the id of the run that asked, so the ui gives that run's view the terminal); the ui puts its terminal in raw mode and answers `{"t":"term.size","id","cols","rows"}` (1..1000) within 10 s, again on every resize.
 - ui → api `{"t":"term.in","id","b64"}` (`"nb":true`, at most 64 KiB of bytes); api → ui `{"t":"term.out","id","b64"}` (at most 32 KiB of bytes each); ui → api `{"t":"term.close","id"}` ends the program (SIGHUP).
 - api → ui `{"t":"term.exit","id","code"?,"signal"?}` gives the terminal back. `{"t":"term.lost","id"}` after a fresh session: the ui redraws by sending `term.size`.
 

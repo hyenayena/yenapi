@@ -48,9 +48,10 @@ test('a resize reaches the program; a kill ends it with a signal', async () => {
 test('the channel opens a terminal in the app, waits for its size, relays both ways and reports the exit', async () => {
 	const {s, sent} = fakeSession();
 	const ch = createTermChannel({session: () => s, log: noopLog});
-	const done = ch.open('laptop', {command: 'sh', args: ['-c', 'stty size; read x; echo said:$x']});
+	const done = ch.open('laptop', {command: 'sh', args: ['-c', 'stty size; read x; echo said:$x']}, undefined, 'r7');
 	await until(() => sent.length === 1);
-	assert.deepEqual(sent[0], {t: 'term', id: 't1', op: 'open'});
+	// The run that asked is named, so the app gives that run's view the terminal.
+	assert.deepEqual(sent[0], {t: 'term', id: 't1', op: 'open', run: 'r7'});
 	await assert.rejects(ch.open('laptop', {command: 'true'}), /already open/);
 	ch.handlers['term.size']!({t: 'term.size', id: 't1', cols: 100, rows: 30}, s);
 	await until(() => screen(sent).includes('30 100'));
