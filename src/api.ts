@@ -149,6 +149,8 @@ export type SettingOption = {
 	value: string;
 	label: string;
 	description?: string;
+	/** What the option means, point by point: shown under it while it is selected. */
+	details?: readonly string[];
 };
 
 export type SettingInline = {row: string; label?: string; section?: string};
