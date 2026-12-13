@@ -73,6 +73,25 @@ test('a present dependency outside the range is staged into the overlay', async 
 	assert.ok(out.includes('✓ lib@2.0.0') && out.includes('✓ app@1.0.0'));
 });
 
+const optional = (deps: Deps): Deps => Object.fromEntries(Object.entries(deps).map(([name, d]) => [name, {...d, optional: true}]));
+
+test('an absent optional dependency is not fetched', async () => {
+	const app = await source('app', '1.0.0', {dependencies: optional(dep('missing', '^1.0.0'))});
+	await install([app], log);
+	assert.deepEqual(await versions(), {app: 'overlay@1.0.0'});
+});
+
+test('update of image modules without lock entries moves a present optional dependency along', async () => {
+	await imageModule('rules', '1.0.0');
+	await imageModule('grok', '1.0.0', optional(dep('rules', '^1.0.0')));
+	await source('rules', '2.0.0', {dependencies: optional(dep('grok', '^2.0.0'))});
+	await source('grok', '2.0.0', {dependencies: optional(dep('rules', '^2.0.0'))});
+	await update(['rules'], log);
+	assert.deepEqual(await versions(), {grok: 'overlay@2.0.0', rules: 'overlay@2.0.0'});
+	assert.deepEqual(Object.keys(await lockModules()).sort(), ['grok', 'rules']);
+	await assert.rejects(update(['nope'], log), /Module "nope" is not installed/);
+});
+
 test('a restore with an incompatible lock is refused', async () => {
 	await imageModule('lib', '1.0.0');
 	await source('lib', '1.5.0');

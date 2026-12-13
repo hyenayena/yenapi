@@ -154,8 +154,8 @@ async function stageOne(spec: string, s: Session, {pinCommit, account, current, 
 
 	const have = new Map(s.resolved.map(m => [m.manifest.name, m.manifest]));
 	for (const [dep, d] of Object.entries(manifest.dependencies)) {
-		if (d.optional || s.seen.has(dep) || s.staged.has(dep)) continue;
 		const installed = have.get(dep);
+		if ((d.optional && !installed) || s.seen.has(dep) || s.staged.has(dep)) continue;
 		if (installed && satisfies(installed.version, d.range)) continue;
 		trace.info('staging dependency', {module: manifest.name, dependency: dep, present: installed !== undefined});
 		const entry = lockEntry(s, dep);
@@ -506,6 +506,10 @@ export async function alignPinned(
 	});
 }
 
+// A loaded module without a lock entry (baked from a working copy) is fetched from where its dependents say it lives.
+const declaredSource = (resolved: readonly ResolvedModule[], name: string): string =>
+	resolved.map(m => m.manifest.dependencies[name]?.source).find(source => source !== undefined) ?? name;
+
 export async function update(names: string[], log: Log) {
 	await withSession(log, async s => {
 		const known = {...s.image.modules, ...s.lock.modules};
@@ -515,7 +519,7 @@ export async function update(names: string[], log: Log) {
 
 		const inUse = new Map(s.resolved.map(m => [m.manifest.name, m.origin]));
 		for (const name of targets) {
-			const entry = known[name];
+			const entry = known[name] ?? (inUse.has(name) ? {source: declaredSource(s.resolved, name)} : undefined);
 			if (!entry) throw new Error(`Module "${name}" is not installed`);
 			if (s.seen.has(name)) continue;
 			const origin = inUse.get(name);
