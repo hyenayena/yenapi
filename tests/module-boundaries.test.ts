@@ -89,13 +89,16 @@ export function checkModules(root: string): string[] {
 					const dep = declared.get(name)?.[other];
 					if (!dep) problems.push(`${where}: ${other} is not in ${name}'s yena.json dependencies`);
 					else if (ref.kind === 'url' && dep.optional !== true) problems.push(`${where}: ${other} is loaded at runtime, so ${name}'s yena.json must declare it with "optional": true`);
-					else if (ref.kind !== 'url' && dep.optional === true) problems.push(`${where}: ${other} is imported statically, so ${name}'s yena.json must not declare it optional`);
+					// A type-only import is erased at runtime, so it loads nothing of an optional dependency.
+					else if (ref.kind !== 'url' && !ref.typeOnly && dep.optional === true) problems.push(`${where}: ${other} is imported statically, so ${name}'s yena.json must not declare it optional`);
 					used.add(other);
 				}
 			}
 		}
+		// An optional dependency may be reached only through the host (its credentials) or a computed URL: its
+		// version range still holds, so only a required one has to be imported.
 		for (const dep of declaredNames(name)) {
-			if (!names.includes(dep)) continue;
+			if (!names.includes(dep) || declared.get(name)?.[dep]?.optional === true) continue;
 			if (!used.has(dep)) problems.push(`${name}/yena.json: dependency ${dep} is declared but never imported`);
 		}
 	}
@@ -108,7 +111,8 @@ export function checkModules(root: string): string[] {
 			return;
 		}
 		state.set(n, 'open');
-		for (const d of declaredNames(n)) if (names.includes(d)) visit(d, [...trail, n]);
+		// An optional dependency is loaded when it is there, at runtime: it sets no order, so it makes no cycle.
+		for (const d of declaredNames(n)) if (names.includes(d) && declared.get(n)?.[d]?.optional !== true) visit(d, [...trail, n]);
 		state.set(n, 'done');
 	};
 	for (const n of names) visit(n, []);
@@ -177,6 +181,17 @@ describe('module boundaries', () => {
 			'modules/b/src/inner.ts': 'export const g = 1;\n',
 			'modules/c/yena.json': manifest(),
 			'modules/c/src/public.ts': 'export const h = 1;\n',
+		});
+		assert.deepEqual(checkModules(dir), []);
+	});
+
+	it('accept an optional dependency imported for types only, reached without an import, or in a cycle', () => {
+		const dir = make({
+			'modules/a/yena.json': manifest([], ['b', 'c']),
+			'modules/a/src/deps/b.ts': "import type {f} from '../../../b/src/public.js';\nexport type F = typeof f;\n",
+			'modules/b/yena.json': manifest([], ['a']),
+			'modules/b/src/public.ts': 'export const f = 1;\n',
+			'modules/c/yena.json': manifest(),
 		});
 		assert.deepEqual(checkModules(dir), []);
 	});

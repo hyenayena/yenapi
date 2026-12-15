@@ -8,7 +8,7 @@ import type {Command, CommandContext, Logger, ServiceClient, ServiceHandler, Sty
  * /tmp (tmpfs, shared by every process of the container): JSON lines, one request per connection.
  * The folder is 0700 and owned by this user; the chat's Bash sandbox hides it (claude's socketDirs).
  *
- * window -> service: {t:'run', name, args, caller?, confirm} | {t:'answer', yes} | {t:'cancel'} | {t:'restart'} | {t:'hello'}
+ * window -> service: {t:'run', name, args, caller?, confirm} | {t:'reload', args} | {t:'answer', yes} | {t:'cancel'} | {t:'restart'} | {t:'hello'}
  * service -> window: {t:'hello', v, pid} | {t:'print', text} | {t:'styled', blocks} | {t:'ask', question} | {t:'done', error?}
  */
 export const SERVICE_PROTOCOL = 1;
@@ -79,7 +79,14 @@ export type ServiceServer = {close: () => Promise<void>};
  * Listens for the windows. Refuses to start when another service answers on the socket; a stale socket is removed.
  * `restart` is called when a window reloads (its modules may have changed).
  */
-export async function startServiceServer(opts: {handler: ServiceHandler; log: Logger; restart: () => void; dir?: string}): Promise<ServiceServer> {
+export async function startServiceServer(opts: {
+	handler: ServiceHandler;
+	log: Logger;
+	restart: () => void;
+	/** `mod reload` sent by a one-shot run: the modules are reloaded here, where they run. */
+	reload?: (args: readonly string[], print: (line: string) => void) => Promise<void>;
+	dir?: string;
+}): Promise<ServiceServer> {
 	const dir = opts.dir ?? serviceDir();
 	await privateDir(dir);
 	const file = serviceSocket(dir);
@@ -102,6 +109,25 @@ export async function startServiceServer(opts: {handler: ServiceHandler; log: Lo
 					opts.log.info('service restart requested');
 					send(socket, {t: 'done'});
 					return opts.restart();
+				case 'reload': {
+					if (running || !opts.reload || !stringArray(f.args)) {
+						send(socket, {t: 'done', error: {message: opts.reload ? 'invalid request' : 'this service cannot reload modules'}});
+						return socket.end();
+					}
+					running = true;
+					opts.reload(f.args, text => send(socket, {t: 'print', text: String(text)})).then(
+						() => {
+							send(socket, {t: 'done'});
+							socket.end();
+						},
+						(err: unknown) => {
+							const e = err as {message?: unknown; kind?: unknown};
+							send(socket, {t: 'done', error: {message: typeof e?.message === 'string' ? e.message : String(err), ...(typeof e?.kind === 'string' && {kind: e.kind})}});
+							socket.end();
+						},
+					);
+					return;
+				}
 				case 'answer':
 					pendingAsk?.(f.yes === true);
 					pendingAsk = undefined;
@@ -214,63 +240,70 @@ export function plainText(blocks: readonly StyledBlock[]): string[] {
 
 const downError = (cause: unknown) => Object.assign(new Error('the yena service is not running'), {code: SERVICE_DOWN, cause});
 
-export type ServiceConnection = ServiceClient & {restart: () => Promise<void>};
+export type ServiceConnection = ServiceClient & {
+	restart: () => Promise<void>;
+	/** `mod reload` in the service, its lines printed through ctx. */
+	reload: (args: readonly string[], ctx: CommandContext) => Promise<void>;
+};
 
 /** The window's side: a client when a service answers now, else nothing (the window runs the commands itself). */
 export async function connectService(file: string = serviceSocket()): Promise<ServiceConnection | undefined> {
 	if (!(await probe(file))) return undefined;
-	return {
-		run: async (run, ctx: CommandContext) => {
-			let socket: net.Socket;
-			try {
-				socket = await connect(file);
-			} catch (err) {
-				throw downError(err);
-			}
-			await new Promise<void>((resolve, reject) => {
-				let finished = false;
-				const finish = (err?: Error) => {
-					if (finished) return;
-					finished = true;
-					ctx.signal?.removeEventListener('abort', onAbort);
-					if (err) reject(err);
-					else resolve();
-				};
-				const onAbort = () => send(socket, {t: 'cancel'});
-				ctx.signal?.addEventListener('abort', onAbort);
-				socket.on('error', err => finish(err));
-				socket.on('close', () => finish(new Error('the yena service closed the connection')));
-				frames(socket, f => {
-					switch (f.t) {
-						case 'print':
-							return ctx.print(typeof f.text === 'string' ? f.text : '');
-						case 'styled':
-							if (Array.isArray(f.blocks)) {
-								const blocks = f.blocks as StyledBlock[];
-								if (ctx.printStyled) ctx.printStyled(blocks);
-								else for (const line of plainText(blocks)) ctx.print(line);
-							}
-							return;
-						case 'ask': {
-							const q = typeof f.question === 'string' ? f.question : '';
-							const answer = ctx.confirm ? ctx.confirm(q) : Promise.resolve(false);
-							void answer.then(
-								yes => send(socket, {t: 'answer', yes}),
-								() => send(socket, {t: 'answer', yes: false}),
-							);
-							return;
+	const request = async (first: Frame, ctx: CommandContext): Promise<void> => {
+		let socket: net.Socket;
+		try {
+			socket = await connect(file);
+		} catch (err) {
+			throw downError(err);
+		}
+		await new Promise<void>((resolve, reject) => {
+			let finished = false;
+			const finish = (err?: Error) => {
+				if (finished) return;
+				finished = true;
+				ctx.signal?.removeEventListener('abort', onAbort);
+				if (err) reject(err);
+				else resolve();
+			};
+			const onAbort = () => send(socket, {t: 'cancel'});
+			ctx.signal?.addEventListener('abort', onAbort);
+			socket.on('error', err => finish(err));
+			socket.on('close', () => finish(new Error('the yena service closed the connection')));
+			frames(socket, f => {
+				switch (f.t) {
+					case 'print':
+						return ctx.print(typeof f.text === 'string' ? f.text : '');
+					case 'styled':
+						if (Array.isArray(f.blocks)) {
+							const blocks = f.blocks as StyledBlock[];
+							if (ctx.printStyled) ctx.printStyled(blocks);
+							else for (const line of plainText(blocks)) ctx.print(line);
 						}
-						case 'done': {
-							const e = f.error as {message?: unknown; kind?: unknown} | undefined;
-							if (!e) return finish();
-							const err = Object.assign(new Error(typeof e.message === 'string' ? e.message : 'the command failed in the yena service'), typeof e.kind === 'string' ? {kind: e.kind} : {});
-							return finish(err);
-						}
+						return;
+					case 'ask': {
+						const q = typeof f.question === 'string' ? f.question : '';
+						const answer = ctx.confirm ? ctx.confirm(q) : Promise.resolve(false);
+						void answer.then(
+							yes => send(socket, {t: 'answer', yes}),
+							() => send(socket, {t: 'answer', yes: false}),
+						);
+						return;
 					}
-				});
-				send(socket, {t: 'run', name: run.name, args: run.args, ...(run.caller !== undefined && {caller: run.caller}), confirm: ctx.confirm !== undefined});
+					case 'done': {
+						const e = f.error as {message?: unknown; kind?: unknown} | undefined;
+						if (!e) return finish();
+						const err = Object.assign(new Error(typeof e.message === 'string' ? e.message : 'the command failed in the yena service'), typeof e.kind === 'string' ? {kind: e.kind} : {});
+						return finish(err);
+					}
+				}
 			});
-		},
+			send(socket, first);
+		});
+	};
+	return {
+		run: (run, ctx: CommandContext) =>
+			request({t: 'run', name: run.name, args: run.args, ...(run.caller !== undefined && {caller: run.caller}), confirm: ctx.confirm !== undefined}, ctx),
+		reload: (args, ctx) => request({t: 'reload', args: [...args]}, ctx),
 		restart: async () => {
 			try {
 				const socket = await connect(file);

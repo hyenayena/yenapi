@@ -7,6 +7,9 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import type {Command, EventBus, Logger, ModulePlugin, PluginHost} from '../src/api.js';
 import {createModeCommand} from '../src/mode-command.js';
 import {modCommand} from '../src/pm/command.js';
+import {withReload} from '../src/pm/reload.js';
+import {readServerConfig} from '../src/server/config.js';
+import {createHostServer} from '../src/server/server.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODULES = path.join(ROOT, 'modules');
@@ -33,6 +36,9 @@ const noopLog: Logger = {
 };
 
 const events: EventBus = {emit: () => {}, on: () => () => {}};
+
+// The host's web server, never started: the modules that serve pages or sockets (doer, pin, web) need it to load.
+const server = createHostServer({config: readServerConfig({}), log: noopLog});
 
 type CheckDocs = (command: Command) => string[];
 
@@ -67,7 +73,7 @@ describe('command docs', {skip: hasCore ? false : 'core is not installed'}, () =
 	});
 
 	it('host: mod', async () => {
-		await assertDocs([modCommand]);
+		await assertDocs([withReload(modCommand, async () => {})]);
 	});
 
 	it('host: mode', async () => {
@@ -87,7 +93,7 @@ describe('command docs', {skip: hasCore ? false : 'core is not installed'}, () =
 		it(`module: ${m.name}`, async () => {
 			const mod = (await import(pathToFileURL(m.entry).href)) as {default?: ModulePlugin};
 			assert.equal(typeof mod.default, 'function', `${m.name} has no default plugin export`);
-			const host: PluginHost = {dataDir: temp(`yena-docs-${m.name}-`), events, log: noopLog};
+			const host: PluginHost = {dataDir: temp(`yena-docs-${m.name}-`), events, log: noopLog, server: server.forModule(m.name)};
 			const commands = await mod.default!(host);
 			assert.ok(Array.isArray(commands));
 			await assertDocs(commands);

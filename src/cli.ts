@@ -3,7 +3,7 @@ import {readFile, realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {register} from 'tsx/esm/api';
-import type {BuildInfo, HeadlessMain, LineRunner, Logger, ServiceHandler, UiCalls, UiCatalogProvider} from './api.js';
+import type {BuildInfo, CommandContext, CommandSwap, HeadlessMain, LineRunner, Logger, ServiceHandler, UiCalls, UiCatalogProvider} from './api.js';
 import {createCredentialBroker} from './credentials.js';
 import {clearDevFailure, devLaunchTarget, publicDevFailure, errorFailure, isDevChild, reportReady, resetTerminal, runDevChild, writeDevFailure} from './dev-launch.js';
 import {createEventBus} from './events.js';
@@ -16,10 +16,11 @@ import {modCommand} from './pm/command.js';
 import {rulesLayout, createRulesSlot, RULES_MODULE} from './rules-provider.js';
 import {install, dataDir, moduleDataDir, RefusedInstall, modulesDir, overlayDir, resolveModules, root, stateDir, type ResolvedModule} from './pm/manager.js';
 import type {Manifest} from './pm/manifest.js';
-import {registerModuleHooks} from './pm/module-hooks.js';
+import {bumpGenerations, registerModuleHooks, reloadState, updateModuleMap, type ModuleMap} from './pm/module-hooks.js';
 import {createModuleRegistry} from './pm/registry.js';
 import {resolveInside} from './pm/paths.js';
-import {loadPlugins} from './pm/plugins.js';
+import {loadPluginSet, type LoadPluginsOptions} from './pm/plugins.js';
+import {createReloader, withReload} from './pm/reload.js';
 import {loadableModules} from './pm/versions.js';
 import {connectService, restartingServiceAfterChange, serviceDir, startServiceServer, type ServiceConnection} from './service.js';
 import {createLinkCommand} from './link/command.js';
@@ -85,13 +86,22 @@ async function ensureCore(logger: Logger): Promise<ResolvedModule[]> {
 		logger.warn('module not loaded', {module: r.name, reasons: r.reasons.length});
 		console.warn(`Warning: module ${r.name} not loaded: ${terminalText(r.reasons.join('; '), 600)}`);
 	}
-	registerModuleHooks({
-		roots: overlayDir === undefined ? [modulesDir] : [modulesDir, overlayDir],
-		winners: new Map(modules.map(m => [m.manifest.name, m.dir])),
-		hostRoot: root,
-		...(overlayDir !== undefined && {overlay: overlayDir}),
-	});
+	registerModuleHooks(moduleMap(modules));
 	return loadable;
+}
+
+const moduleMap = (modules: readonly ResolvedModule[]): ModuleMap => ({
+	roots: overlayDir === undefined ? [modulesDir] : [modulesDir, overlayDir],
+	winners: new Map(modules.map(m => [m.manifest.name, m.dir])),
+	hostRoot: root,
+	...(overlayDir !== undefined && {overlay: overlayDir}),
+});
+
+/** The modules a reload loads: as found now (the import hooks learn where they are), without the refused ones. */
+async function reloadableModules(): Promise<ResolvedModule[]> {
+	const {modules} = await resolveModules();
+	updateModuleMap(moduleMap(modules));
+	return loadableModules(modules).modules;
 }
 
 async function hostVersion(): Promise<string> {
@@ -154,9 +164,16 @@ const restartService = async () => {
 	if (!service) throw new Error('the yenapi service is not running; start it with ./yenapi up');
 	await service.restart();
 };
+// Set in the service process: mod reload runs there, where the modules run; a one-shot run sends it there.
+let reloadHere: ((args: readonly string[], print: (line: string) => void) => Promise<void>) | undefined;
+const reloadModules = async (args: readonly string[], ctx: CommandContext): Promise<void> => {
+	if (reloadHere) return reloadHere(args, line => ctx.print(line));
+	if (!service) throw new Error('mod reload changes the modules the yena service runs, and it is not running: start it with ./yenapi up');
+	return service.reload(args, ctx);
+};
 const hostCommands = [
-	// After a change the service starts again with the new modules.
-	restartingServiceAfterChange(modCommand, () => service),
+	// After a change the service starts again with the new modules; reload loads modules again in the running service.
+	restartingServiceAfterChange(withReload(modCommand, reloadModules), () => service),
 	createUpdateCommand({
 		stateDir,
 		checkouts: () => checkoutsNow,
@@ -276,7 +293,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		modules: modules.map(m => ({name: m.manifest.name, version: m.manifest.version, runtime: m.manifest.runtime, origin: m.origin})),
 	});
 	const build = await buildInfo(modules);
-	const plugins = await loadPlugins({
+	const pluginOptions: LoadPluginsOptions = {
 		modules,
 		host: {commands: hostCommands},
 		events,
@@ -289,7 +306,9 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		rules: rulesAccess(build),
 		server: hostServer,
 		ui: modulesChannel,
-	});
+	};
+	const pluginSet = await loadPluginSet(pluginOptions);
+	const plugins = pluginSet.flatMap(p => p.commands);
 	if (!rulesSlot.current() && serveMode) {
 		logger.warn('rules module not loaded');
 		console.warn(`Warning: the ${RULES_MODULE} module is not loaded, so the modules that need it are off and no module data can be exported; run: mod install ${RULES_MODULE}`);
@@ -315,7 +334,30 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 			logger.info('updates offered', {text: updates.text});
 			linkNotices.setAlerts([updates]);
 		}
-		return runService(mod.default, yena, manifest);
+		let swap: CommandSwap | undefined;
+		reloadHere = createReloader({
+			options: pluginOptions,
+			plugins: pluginSet,
+			hostCommands,
+			resolve: reloadableModules,
+			bump: bumpGenerations,
+			state: reloadState,
+			// core's list, then the host's own (the catalogue marks the window's autostart commands from it).
+			swap: () =>
+				swap &&
+				(async (removed, added) => {
+					await swap!(removed, added);
+					const gone = new Set(removed);
+					yena.commands.splice(0, yena.commands.length, ...yena.commands.filter(c => !gone.has(c)), ...added);
+				}),
+			dev: async () => (await rootInfo()).mode === 'dev',
+			onModules: async now => {
+				const fresh = await buildInfo(now);
+				build.modules.splice(0, build.modules.length, ...fresh.modules);
+			},
+			log: logger.child('reload'),
+		});
+		return runService(mod.default, yena, manifest, s => void (swap = s));
 	}
 	await markReady();
 	try {
@@ -329,9 +371,9 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 }
 
 /** The service: core starts the service commands and hands over its handler; the socket keeps the process alive. */
-async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0], manifest: Manifest) {
+async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0], manifest: Manifest, swap: (s: CommandSwap) => void) {
 	let handler: ServiceHandler | undefined;
-	await main(yena, {args: [], serve: {listen: h => void (handler = h), lines: r => void (lineRunner = r), catalog: p => void (uiCatalog = withAutostart(p, yena.commands))}});
+	await main(yena, {args: [], serve: {listen: h => void (handler = h), lines: r => void (lineRunner = r), catalog: p => void (uiCatalog = withAutostart(p, yena.commands)), swap}});
 	if (!handler) throw new Error(`${CORE} ${manifest.version} cannot run as the background service; update it with: mod update ${CORE}`);
 	const log = logger.child('service');
 	// A restart (asked by a console run or by update) ends the process; bin/serve starts it again at once.
@@ -340,7 +382,7 @@ async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0],
 		setTimeout(() => process.exit(RESTART_STATUS), 300).unref();
 	};
 	restartSelf = restart;
-	await startServiceServer({handler, log, restart});
+	await startServiceServer({handler, log, restart, ...(reloadHere && {reload: reloadHere})});
 	if (linkStore) {
 		const endpoint = createLinkEndpoint({
 			store: linkStore,

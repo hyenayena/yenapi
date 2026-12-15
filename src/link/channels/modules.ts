@@ -156,5 +156,9 @@ export function createModulesChannel(deps: ModulesChannelDeps) {
 		register(module: string, c: UiCalls): void {
 			calls.set(module, {...c});
 		},
+		/** The module's calls leave (its reload): a view's call answers that the module has none until it registers again. */
+		unregister(module: string): void {
+			calls.delete(module);
+		},
 	};
 }

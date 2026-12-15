@@ -3,7 +3,7 @@ import {mkdir, mkdtemp, realpath, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import type {Command, Logger, PluginHost} from '../../src/api.js';
+import type {Command, EventBus, Logger, PluginHost} from '../../src/api.js';
 import {createEventBus} from '../../src/events.js';
 import type {Manifest} from '../../src/pm/manifest.js';
 import {loadPlugins} from '../../src/pm/plugins.js';
@@ -61,9 +61,15 @@ test('loads plugins in name order with their own data dir and the shared bus', a
 	const {commands, logs, events} = await load(modules, base);
 	assert.deepEqual(names(commands), ['a-cmd', 'b-cmd']);
 	assert.deepEqual(logs, []);
-	const host = (commands[0] as unknown as {host: {dataDir: string; events: unknown}}).host;
+	const host = (commands[0] as unknown as {host: {dataDir: string; events: EventBus}}).host;
 	assert.equal(host.dataDir, path.join(base, 'data', 'a'));
-	assert.equal(host.events, events);
+	// The module's view of the bus (its subscriptions are kept for a reload) reaches the shared one both ways.
+	const seen: unknown[] = [];
+	host.events.on('t', p => seen.push(`module ${String(p)}`));
+	events.on('t', p => seen.push(`host ${String(p)}`));
+	events.emit('t', 1);
+	host.events.emit('t', 2);
+	assert.deepEqual(seen, ['module 1', 'host 1', 'module 2', 'host 2']);
 });
 
 test('passes the build info to every plugin, and omits it when the host has none', async () => {
@@ -324,4 +330,74 @@ test('a plugin gets the host server as its own module view', async () => {
 	const {commands} = await load(modules, base, {server});
 	assert.deepEqual(server.upgradePaths(), ['/a']);
 	assert.match(commands[0]?.description ?? '', /Invalid upgrade path for a/);
+});
+
+test('dispose runs the module\'s own disposers last first, then drops what it registered with the host', async () => {
+	const {createHostServer} = await import('../../src/server/server.js');
+	const {readServerConfig} = await import('../../src/server/config.js');
+	const {loadPluginSet} = await import('../../src/pm/plugins.js');
+	const noop: Logger = {error() {}, warn() {}, info() {}, debug() {}, addRedactor() {}, child: () => noop};
+	const server = createHostServer({config: readServerConfig({}), log: noop});
+	const broker = createCredentialBroker();
+	const slot = createRulesSlot();
+	const registered = new Map<string, unknown>();
+	const ui = {register: (m: string, c: unknown) => void registered.set(m, c), unregister: (m: string) => void registered.delete(m)};
+	const source = `
+		export const order = [];
+		export default host => {
+			host.events.on('t', () => order.push('event'));
+			host.server.registerUpgrade('/rules', () => {});
+			host.registerRulesProvider({exportFilter: async () => undefined});
+			host.registerCredentialProvider(Object.fromEntries(['grants', 'list', 'read', 'write', 'create', 'remove'].map(k => [k, async () => []])));
+			host.registerUi({ping: () => 'pong'});
+			host.onDispose(() => order.push('first'));
+			host.onDispose(async () => order.push('second'));
+			return [{name: 'rules-cmd', description: '', run() {}}];
+		};`;
+	const {base, modules} = await setup([{name: 'rules', source}]);
+	const events = createEventBus();
+	const [p] = await loadPluginSet({
+		modules,
+		host: {commands: []},
+		events,
+		dataDirFor: async name => path.join(base, 'data', name),
+		log: () => {},
+		server,
+		credentials: broker,
+		rules: {slot, layout: async () => ({modules: []})},
+		ui,
+	});
+	const mod = (await import(path.join(modules[0]!.dir, 'index.mjs'))) as {order: string[]};
+	events.emit('t', 0);
+	assert.deepEqual(server.upgradePaths(), ['/rules']);
+	assert.ok(slot.current());
+	assert.equal(broker.handleFor('x', {}).available(), true);
+	assert.equal(registered.has('rules'), true);
+	assert.deepEqual(await p!.dispose(), []);
+	events.emit('t', 0);
+	assert.deepEqual(mod.order, ['event', 'second', 'first']);
+	assert.deepEqual(server.upgradePaths(), []);
+	assert.equal(slot.current(), undefined);
+	assert.equal(broker.handleFor('x', {}).available(), false);
+	assert.equal(registered.has('rules'), false);
+});
+
+test('a failing disposer is reported and the rest still run', async () => {
+	const {loadPluginSet} = await import('../../src/pm/plugins.js');
+	const source = `export const order = []; export default host => { host.onDispose(() => order.push('ok')); host.onDispose(() => { throw new Error('stuck'); }); return []; };`;
+	const {base, modules} = await setup([{name: 'a', source}]);
+	const [p] = await loadPluginSet({modules, host: {commands: []}, events: createEventBus(), dataDirFor: async n => path.join(base, n), log: () => {}});
+	assert.deepEqual(await p!.dispose(), ['stuck']);
+	const mod = (await import(path.join(modules[0]!.dir, 'index.mjs'))) as {order: string[]};
+	assert.deepEqual(mod.order, ['ok']);
+});
+
+test('a plugin refused after it registered has its registrations undone', async () => {
+	const broker = createCredentialBroker();
+	const source = `export default host => { host.registerCredentialProvider(Object.fromEntries(['grants', 'list', 'read', 'write', 'create', 'remove'].map(k => [k, async () => []]))); return [{name: 'mod', description: '', run() {}}]; };`;
+	const {base, modules} = await setup([{name: 'a', source}]);
+	const {commands, logs} = await load(modules, base, {credentials: broker});
+	assert.deepEqual(commands, []);
+	assert.match(logs[0] ?? '', /command "mod" is already defined/);
+	assert.equal(broker.handleFor('x', {}).available(), false);
 });

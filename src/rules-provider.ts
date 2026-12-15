@@ -5,6 +5,8 @@ export const RULES_MODULE = 'rules';
 
 export type RulesSlot = {
 	register(provider: RulesProvider, module: string): boolean;
+	/** Drops the provider the module registered (its reload). */
+	release(module: string): void;
 	current(): RulesProvider | undefined;
 };
 
@@ -19,6 +21,9 @@ export function createRulesSlot(): RulesSlot {
 			if (current) return false;
 			current = candidate;
 			return true;
+		},
+		release(module) {
+			if (module === RULES_MODULE) current = undefined;
 		},
 		current: () => current,
 	};

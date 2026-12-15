@@ -153,3 +153,32 @@ test('mod lines that change modules restart the service afterwards; others and h
 	await alone.run(['update'], ctx);
 	assert.deepEqual(ran, [['list'], ['update', 'chat']]);
 });
+
+test('mod reload from a one-shot run is done in the service, its lines and error coming back', async () => {
+	const dir = freshDir();
+	const asked: string[][] = [];
+	const server = await startServiceServer({
+		handler: async () => {},
+		log: noopLog,
+		restart() {},
+		dir,
+		reload: async (args, print) => {
+			asked.push([...args]);
+			print('Reloaded chat 1.0.0');
+			if (args.includes('bad')) throw new Error('bad did not load');
+		},
+	});
+	after(() => server.close());
+	const client = (await connectService(serviceSocket(dir)))!;
+	const w = window();
+	await client.reload(['chat', 'claude'], w.ctx);
+	assert.deepEqual(asked, [['chat', 'claude']]);
+	assert.deepEqual(w.lines, ['Reloaded chat 1.0.0']);
+	await assert.rejects(client.reload(['bad'], window().ctx), /bad did not load/);
+});
+
+test('a service without a reloader refuses mod reload', async () => {
+	const {file} = await serve(async () => {});
+	const client = (await connectService(file))!;
+	await assert.rejects(client.reload(['chat'], window().ctx), /cannot reload modules/);
+});

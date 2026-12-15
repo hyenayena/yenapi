@@ -433,6 +433,13 @@ export type PluginHost = {
 	server?: ModuleServer;
 	/** The calls this module's views make from a yena app (`call` frames); the last registration wins. */
 	registerUi?: (calls: UiCalls) => void;
+	/**
+	 * Called when the module is taken down for a reload (`mod reload`, dev mode): what it started outside the host's
+	 * own registries (timers, processes, sockets, process listeners, registrations in other modules) is undone here.
+	 * The host itself drops the module's commands, event subscriptions, server endpoints, view calls and providers.
+	 * Several may be given; they run last first.
+	 */
+	onDispose?: (dispose: () => void | Promise<void>) => void;
 };
 
 /** A module's calls from its views in a yena app: each takes the view's argument (JSON) and returns JSON (or nothing). */
@@ -477,8 +484,20 @@ export type HeadlessRequest = {
 	args: string[];
 	catalog?: boolean;
 	// The background service: core starts the service commands and answers the windows through listen.
-	serve?: {listen: (handler: ServiceHandler) => void; lines?: (runner: LineRunner) => void; catalog?: (provider: UiCatalogProvider) => void};
+	serve?: {
+		listen: (handler: ServiceHandler) => void;
+		lines?: (runner: LineRunner) => void;
+		catalog?: (provider: UiCatalogProvider) => void;
+		/** The host reloads modules (`mod reload`): core takes the swap that puts their new commands in place of the old. */
+		swap?: (swap: CommandSwap) => void;
+	};
 };
+
+/**
+ * Core's side of a module reload in the service: the old commands leave its list, the new ones take their place
+ * (a new service command with autostart is started, as at the service's start). Resolves when that is done.
+ */
+export type CommandSwap = (removed: readonly Command[], added: readonly Command[]) => Promise<void>;
 
 /** Where one ui-run line's output goes, and how it is cancelled. */
 export type LineIo = {

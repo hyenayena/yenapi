@@ -75,7 +75,120 @@ export function resolveAcrossRoots(specifier: string, context: ResolveHookContex
 	return next(specifier, context);
 }
 
+/**
+ * Reloads (`mod reload`): a module's files are imported anew when its generation goes up. Every file of the module
+ * (not its own node_modules) resolves with `?yena-gen=<n>` then, a URL node has not seen, so the module and its own
+ * imports run again while every other module keeps its instance. The imports between modules are recorded, so a
+ * reload can take along the modules that hold the old instance of a reloaded one.
+ */
+export type ReloadState = {
+	generations: Map<string, number>;
+	/** Importing module -> the modules whose files it imported. */
+	imports: Map<string, Set<string>>;
+};
+
+export const GENERATION_PARAM = 'yena-gen';
+
+export const createReloadState = (): ReloadState => ({generations: new Map(), imports: new Map()});
+
+/** The module a file belongs to (its winner's folder), or undefined for the host, other files and a module's node_modules. */
+export function moduleOfPath(file: string, map: ModuleMap): string | undefined {
+	for (const [name, dir] of map.winners) {
+		if (!under(file, dir)) continue;
+		return file.slice(dir.length + 1).split(path.sep).includes('node_modules') ? undefined : name;
+	}
+	return undefined;
+}
+
+const fileOf = (url: string | undefined): string | undefined => {
+	if (!url?.startsWith('file:')) return undefined;
+	try {
+		return fileURLToPath(url);
+	} catch {
+		return undefined;
+	}
+};
+
+/** Records which module imported which, and tags a reloaded module's files with its generation. */
+export function withGeneration(result: ResolveFnOutput, parentURL: string | undefined, map: ModuleMap, state: ReloadState): ResolveFnOutput {
+	const file = fileOf(result.url);
+	if (file === undefined) return result;
+	const target = moduleOfPath(file, map);
+	if (target === undefined) return result;
+	const parentFile = fileOf(parentURL);
+	const from = parentFile === undefined ? undefined : moduleOfPath(parentFile, map);
+	if (from !== undefined && from !== target) {
+		let set = state.imports.get(from);
+		if (!set) state.imports.set(from, (set = new Set()));
+		set.add(target);
+	}
+	const gen = state.generations.get(target);
+	if (gen === undefined) return result;
+	const url = new URL(result.url);
+	url.searchParams.set(GENERATION_PARAM, String(gen));
+	return {...result, url: url.href};
+}
+
+/** The named modules and every module that imported one of them, again and again (the order is not meaningful). */
+export function withDependents(names: Iterable<string>, state: ReloadState): Set<string> {
+	const out = new Set(names);
+	let grew = true;
+	while (grew) {
+		grew = false;
+		for (const [from, targets] of state.imports) {
+			if (out.has(from)) continue;
+			for (const t of targets) {
+				if (!out.has(t)) continue;
+				out.add(from);
+				grew = true;
+				break;
+			}
+		}
+	}
+	return out;
+}
+
+/** The modules in an order where a module comes after those it imports (a cycle keeps the names' order). */
+export function importOrder(names: readonly string[], state: ReloadState): string[] {
+	const set = new Set(names);
+	const out: string[] = [];
+	const seen = new Set<string>();
+	const visit = (name: string, path: Set<string>) => {
+		if (seen.has(name) || path.has(name)) return;
+		path.add(name);
+		for (const dep of [...(state.imports.get(name) ?? [])].sort()) if (set.has(dep)) visit(dep, path);
+		path.delete(name);
+		seen.add(name);
+		out.push(name);
+	};
+	for (const name of names) visit(name, new Set());
+	return out;
+}
+
+let active: {map: ModuleMap; state: ReloadState} | undefined;
+
 export function registerModuleHooks(map: ModuleMap): void {
 	const resolved = realModuleMap(map);
-	registerHooks({resolve: (specifier, context, next) => resolveAcrossRoots(specifier, context, next, resolved)});
+	if (active) {
+		active.map = resolved;
+		return;
+	}
+	const current = (active = {map: resolved, state: createReloadState()});
+	registerHooks({
+		resolve: (specifier, context, next) => withGeneration(resolveAcrossRoots(specifier, context, next, current.map), context.parentURL, current.map, current.state),
+	});
+}
+
+/** The running process's reload state (undefined until the hooks are registered). */
+export const reloadState = (): ReloadState | undefined => active?.state;
+
+/** Puts in the modules as they are found now (one added or moved since the start), keeping the reload state. */
+export function updateModuleMap(map: ModuleMap): void {
+	if (active) active.map = realModuleMap(map);
+}
+
+/** The named modules' files are imported anew from now on. */
+export function bumpGenerations(names: Iterable<string>): void {
+	if (!active) throw new Error('the module hooks are not registered');
+	for (const name of names) active.state.generations.set(name, (active.state.generations.get(name) ?? 0) + 1);
 }
