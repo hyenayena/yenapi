@@ -7,8 +7,8 @@
 		},
 		"chat": {
 			"source": "chat",
-			"version": "0.7.52",
-			"commit": "3bff3efe4d4ede3ce2a16a9882bbf53590ee9a9d"
+			"version": "0.7.53",
+			"commit": "d57150decc57f463fa08302f8d4727bbad80d141"
 		},
 		"claude": {
 			"source": "claude",
