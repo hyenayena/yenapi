@@ -7,13 +7,13 @@
 		},
 		"chat": {
 			"source": "chat",
-			"version": "0.7.54",
-			"commit": "a28d7defe1d130f7d5762a0796cffb10ccdad541"
+			"version": "0.7.55",
+			"commit": "3bfe6ff99423dfab06ad54fdf25a88096f4673f8"
 		},
 		"claude": {
 			"source": "claude",
-			"version": "0.47.13",
-			"commit": "d6949a3caaafab1c152a56aed2a6ea8158ef7730"
+			"version": "0.47.14",
+			"commit": "9eab54960178c5537dac127074dd3e4d0b36a348"
 		},
 		"core": {
 			"source": "core",
@@ -27,13 +27,13 @@
 		},
 		"project": {
 			"source": "project",
-			"version": "0.4.7",
-			"commit": "cfdd3d58c578b98e018bfeb85c08dcc93c5eafc8"
+			"version": "0.4.9",
+			"commit": "7c11aeabbe693dfd3561e5540855e1875a6707d1"
 		},
 		"rules": {
 			"source": "rules",
-			"version": "0.2.0",
-			"commit": "0e5bd223b49ee9b0475eb78603699174543cd49f"
+			"version": "0.2.1",
+			"commit": "0fbbacbd6ec750b1609571087863c9acb404b2a0"
 		}
 	}
 }
