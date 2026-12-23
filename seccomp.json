@@ -1,5 +1,5 @@
 {
-	"comment": "Docker's default seccomp profile (github.com/moby/profiles, seccomp/default.json, fetched 2026-10-28) with one change for the chat's Bash sandbox (bubblewrap, SEC-12): the first rule allows clone and clone3 with namespace flags, unshare, setns, mount, umount, umount2 and pivot_root without CAP_SYS_ADMIN, so bubblewrap can create user namespaces. The rules that blocked them for containers without CAP_SYS_ADMIN (masked clone, clone3 ENOSYS) are removed, and these names are left out of the CAP_SYS_ADMIN rule. Everything else is unchanged.",
+	"comment": "Docker's default seccomp profile (github.com/moby/profiles, seccomp/default.json, fetched 2026-10-28) with one change for the chat's Bash sandbox (bubblewrap, SEC-12): the first rule allows clone and clone3 with namespace flags, unshare, setns, mount, mount_setattr, umount, umount2 and pivot_root without CAP_SYS_ADMIN, so bubblewrap can create user namespaces. The rules that blocked them for containers without CAP_SYS_ADMIN (masked clone, clone3 ENOSYS) are removed, and these names are left out of the CAP_SYS_ADMIN rule. Everything else is unchanged.",
 	"defaultAction": "SCMP_ACT_ERRNO",
 	"defaultErrnoRet": 1,
 	"archMap": [
@@ -15,7 +15,7 @@
 	],
 	"syscalls": [
 		{
-			"names": ["clone", "clone3", "unshare", "setns", "mount", "umount", "umount2", "pivot_root"],
+			"names": ["clone", "clone3", "unshare", "setns", "mount", "mount_setattr", "umount", "umount2", "pivot_root"],
 			"action": "SCMP_ACT_ALLOW",
 			"comment": "yena: bubblewrap user namespaces for the chat's Bash sandbox"
 		},
@@ -112,7 +112,7 @@
 		{
 			"names": [
 				"bpf", "fanotify_init", "fsconfig", "fsmount", "fsopen", "fspick", "lookup_dcookie", "lsm_get_self_attr", "lsm_list_modules",
-				"lsm_set_self_attr", "mount_setattr", "move_mount", "open_tree", "perf_event_open", "quotactl", "quotactl_fd", "setdomainname",
+				"lsm_set_self_attr", "move_mount", "open_tree", "perf_event_open", "quotactl", "quotactl_fd", "setdomainname",
 				"sethostname", "syslog"
 			],
 			"action": "SCMP_ACT_ALLOW",
