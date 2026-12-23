@@ -41,7 +41,7 @@ Status: draft, not implemented.
 ## Session, acknowledgements and resume
 - After the handshake the ui sends `{"t":"hello","ui":"<semver>","platform":"macos|linux|windows","arch":"aarch64|x86_64","session":"<id>"?,"acked":n?}` within 5 s (`session` and `acked` when it resumes). The device's name is the one given to `./yenapi pair`. The api answers `{"t":"welcome","api":"<semver>","session":"<id>","resumed":bool,"acked":n}`.
 - Every other application message except `ack`, `rekey` and the `nb` ones carries `"seq":n`, counted per direction from 1 within a session. Each side sends `{"t":"ack","seq":n}` for what it received, at least every 64 messages or 1 s.
-- A sender keeps what the other side has not acknowledged: the api up to 5 minutes or 4 MiB per session, the ui up to 5 minutes or 1 MiB. On resume each side sends again everything after the other's `acked`.
+- A sender keeps what the other side has not acknowledged: the api up to 5 minutes or 4 MiB per session, the ui up to 5 minutes or 8 MiB (a chat message with pictures is up to 4 MiB). On resume each side sends again everything after the other's `acked`.
 - When the api no longer holds everything the ui missed (`resumed:false`), the session starts fresh: the ui drops its channel state; runs still going on the api go on and the ui gets `run.lost` for each (their output from now on), the chat sends a snapshot, a terminal sends `term.lost`.
 - Messages marked `"nb":true` carry no `seq`, are not acknowledged and are never kept for resending (secrets, terminal input). If the connection drops while one is on the way, it is lost: a lost secret `reply` ends its run with an error that says to run it again.
 

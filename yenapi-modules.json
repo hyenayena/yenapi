@@ -7,13 +7,13 @@
 		},
 		"chat": {
 			"source": "chat",
-			"version": "0.7.53",
-			"commit": "d57150decc57f463fa08302f8d4727bbad80d141"
+			"version": "0.7.54",
+			"commit": "a28d7defe1d130f7d5762a0796cffb10ccdad541"
 		},
 		"claude": {
 			"source": "claude",
-			"version": "0.47.12",
-			"commit": "eb42ac26643efbcff6502fd963741b95121d0179"
+			"version": "0.47.13",
+			"commit": "d6949a3caaafab1c152a56aed2a6ea8158ef7730"
 		},
 		"core": {
 			"source": "core",
