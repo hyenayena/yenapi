@@ -2,13 +2,13 @@
 	"modules": {
 		"account": {
 			"source": "account",
-			"version": "0.9.8",
-			"commit": "3f0e58a51788a65c6016a59ea4477dbb84d3957c"
+			"version": "0.9.10",
+			"commit": "d28e3a0f7cd3d5094a9b5f5d9bfb6b5679bef699"
 		},
 		"chat": {
 			"source": "chat",
-			"version": "0.7.58",
-			"commit": "00a4a6b548f64f6bc978809cd4b8f25e9c68c03f"
+			"version": "0.7.59",
+			"commit": "7ebb22f7eea4148311fc8a26d4292c8a47bd9525"
 		},
 		"claude": {
 			"source": "claude",
