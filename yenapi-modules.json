@@ -12,8 +12,8 @@
 		},
 		"claude": {
 			"source": "claude",
-			"version": "0.47.19",
-			"commit": "7dd3e692948f23b099996c2d84c9bebfc2ebc211"
+			"version": "0.47.21",
+			"commit": "946ecc42a91539c8842f21968380c7a113a31757"
 		},
 		"core": {
 			"source": "core",
