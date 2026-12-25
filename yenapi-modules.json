@@ -17,8 +17,8 @@
 		},
 		"core": {
 			"source": "core",
-			"version": "0.23.42",
-			"commit": "3ed11acfa4db82b47fde4a9ecf7f81c21ee939bc"
+			"version": "0.23.43",
+			"commit": "e8fd4f79c5aa3120a27f1e6776ff45012e06952e"
 		},
 		"md": {
 			"source": "md",
