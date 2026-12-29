@@ -1,6 +1,7 @@
 # A new version on main becomes a release (.github/workflows/release.yml of hyenayena/.github) and an image on Docker Hub.
 # The image is built and checked first, so a version whose image does not work is not released; it gets its name last.
-# Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN (an access token that may read and write).
+# Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN (an access token that may read and write). Without them the image is still
+# built and checked, and the version is released on GitHub only.
 name: release
 on:
   push:
@@ -16,6 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       new: ${{ steps.version.outputs.new }}
+      hub: ${{ steps.hub.outputs.on }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: version
@@ -25,6 +27,16 @@ jobs:
             echo "::notice::v$version is already released"
           else
             echo "new=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - id: hub
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$USERNAME" ] && [ -n "$TOKEN" ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no Docker Hub secrets: the image is not published"
           fi
   image:
     needs: version
@@ -47,6 +59,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           CHECK_OPTS='--security-opt apparmor=unconfined' scripts/image-check.sh yenapi:check
       - name: push without a name
+        if: needs.version.outputs.hub == 'true'
         env:
           USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -61,6 +74,7 @@ jobs:
             --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true"
           jq -er '."containerimage.digest"' meta.json > "digest-$ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.version.outputs.hub == 'true'
         with:
           name: digest-${{ matrix.arch }}
           path: digest-${{ matrix.arch }}
@@ -71,8 +85,8 @@ jobs:
       pull-requests: read
     uses: hyenayena/.github/.github/workflows/release.yml@main
   publish:
-    needs: release
-    if: needs.release.outputs.released != ''
+    needs: [version, release]
+    if: needs.version.outputs.hub == 'true' && needs.release.outputs.released != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

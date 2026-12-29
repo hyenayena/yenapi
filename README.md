@@ -13,6 +13,8 @@ yena is an independent project. It is not made, endorsed or supported by Anthrop
 
 ## Quick start
 
+> The ready image is not on Docker Hub yet. For now, start [from a checkout](#from-a-checkout).
+
 yena is one ready image. Save the profile the sandbox for the models' commands needs, then start yena:
 
 ```sh
