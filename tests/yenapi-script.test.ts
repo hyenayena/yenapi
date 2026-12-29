@@ -540,7 +540,8 @@ test('bash completes command names after ./yenapi', {skip: !hasShell('bash')}, a
 });
 test('zsh registers the completion for yena and ./yenapi', {skip: !hasShell('zsh')}, async () => {
 	const fx = await makeFixture();
-	const probe = `eval "$(sh '${fx.dir}/yenapi' completion)"; print -r -- "$_comps[yenapi] $_comps[./yenapi]"; [[ \${#_yenapi_described} -gt 0 && \${#_yenapi_described} -eq \${#\${(z)_yenapi_words}} ]]`;
+	// -u: where others may write to zsh's folders (GitHub's runners) compinit asks on a terminal, and there is none.
+	const probe = `autoload -Uz compinit && compinit -u -D; eval "$(sh '${fx.dir}/yenapi' completion)"; print -r -- "$_comps[yenapi] $_comps[./yenapi]"; [[ \${#_yenapi_described} -gt 0 && \${#_yenapi_described} -eq \${#\${(z)_yenapi_words}} ]]`;
 	const r = spawnSync('zsh', ['-fc', probe], {encoding: 'utf8'});
 	assert.equal(r.stdout.trim(), '_yenapi _yenapi', r.stderr);
 	assert.equal(r.status, 0, 'every script command has a description');
