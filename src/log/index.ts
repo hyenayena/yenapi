@@ -3,6 +3,9 @@ export type {LogLevel, LogLevelSource, LogThreshold, ResolvedLogLevel} from './c
 export {createHostLogger} from './logger.js';
 export type {HostLogger, HostLoggerOptions} from './logger.js';
 export {noopLogger} from './noop.js';
+export {noted} from './noted.js';
+export {tracedCommand} from './commands.js';
+export {currentTrace, withTrace} from './trace.js';
 export {installProcessHooks} from './process.js';
 export {hostLog, setHostLog} from './holder.js';
 export {readLogSetting, writeLogSetting} from './setting.js';

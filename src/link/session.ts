@@ -1,9 +1,10 @@
 import {randomBytes} from 'node:crypto';
 import type {Logger} from '../api.js';
 import type {Authenticated} from './handshake.js';
-import {MAX_PLAINTEXT, REKEY_TEXT} from './noise/transport.js';
-import {scanMessage, StreamScanner} from './protocol/scan.js';
-import type {WsConnection} from './ws/socket.js';
+import {MAX_PLAINTEXT, REKEY_TEXT} from '../kit/noise/transport.js';
+import {StreamScanner} from '../kit/secrets.js';
+import {scanMessage} from './protocol/scan.js';
+import type {WsConnection} from '../kit/ws/socket.js';
 
 export const SESSION_LIMITS = {
 	keepMs: 5 * 60_000,

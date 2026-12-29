@@ -1,12 +1,13 @@
 import {CipherState} from './cipher-state.js';
-import {hash, HASH_LEN, hkdf} from './primitives.js';
+import {hash, HASH_LEN, hkdf, type Cipher} from './primitives.js';
 
 export class SymmetricState {
 	ck: Buffer;
 	h: Buffer;
-	readonly cs = new CipherState();
+	readonly cs: CipherState;
 
-	constructor(protocolName: string) {
+	constructor(protocolName: string, cipher: Cipher) {
+		this.cs = new CipherState(cipher);
 		const name = Buffer.from(protocolName, 'ascii');
 		this.h = name.length <= HASH_LEN ? Buffer.concat([name, Buffer.alloc(HASH_LEN - name.length)]) : hash(name);
 		this.ck = Buffer.from(this.h);
@@ -43,8 +44,8 @@ export class SymmetricState {
 
 	split(): [CipherState, CipherState] {
 		const [k1, k2] = hkdf(this.ck, Buffer.alloc(0), 2) as [Buffer, Buffer];
-		const c1 = new CipherState();
-		const c2 = new CipherState();
+		const c1 = new CipherState(this.cs.cipher);
+		const c2 = new CipherState(this.cs.cipher);
 		c1.initializeKey(k1);
 		c2.initializeKey(k2);
 		return [c1, c2];

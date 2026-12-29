@@ -1,3 +1,7 @@
+import {protocolName} from '../../kit/noise/handshake-state.js';
+
+export const PAIR_PROTOCOL = protocolName('XXpsk3', 'AESGCM');
+export const CONNECT_PROTOCOL = protocolName('IK', 'AESGCM');
 export const MAGIC = Buffer.from('YLK1', 'ascii');
 export const PROLOGUE_PREFIX = Buffer.from('yena-link/1\n', 'ascii');
 export const MODE_PAIR = 1;

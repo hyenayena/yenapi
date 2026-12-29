@@ -9,8 +9,9 @@ dist
 .idea
 workplace/
 node_modules
-# Module working copies go in without their repos and packages (bake reinstalls them).
+# Only core and rules are part of the image, without their repos and packages (bake reinstalls them).
+modules/*
+!modules/core
+!modules/rules
 modules/*/.git
 modules/*/node_modules
-modules/.staging-*
-modules/.backup-*

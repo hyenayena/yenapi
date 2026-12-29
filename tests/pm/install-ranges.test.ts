@@ -8,7 +8,9 @@ import {beforeEach, test} from 'node:test';
 const home = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-ranges-')));
 process.env.YENA_HOME = home;
 process.env.YENA_DATA = path.join(home, 'data');
-const {install, lockRoot, resolveModules, update} = await import('../../src/pm/manager.js');
+const {install, update} = await import('../../src/pm/manager.js');
+const {lockRoot} = await import('../../src/pm/lock-root.js');
+const {resolveModules} = await import('../../src/pm/installed.js');
 
 const imageDir = path.join(home, 'modules');
 const overlay = path.join(home, 'data', 'host', 'modules');

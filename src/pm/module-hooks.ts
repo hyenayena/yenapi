@@ -2,12 +2,15 @@ import {realpathSync} from 'node:fs';
 import {registerHooks, type ResolveHookContext, type ResolveFnOutput} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {MODULE_MAP} from '../kit/child.js';
 
 export type ModuleMap = {
 	roots: string[];
 	winners: ReadonlyMap<string, string>;
 	hostRoot: string;
 	overlay?: string;
+	/** The user's changes (changes.ts): where they lie, and which files take the place of the module's own. */
+	changes?: ReadonlyMap<string, {dir: string; files: ReadonlyMap<string, string>}>;
 };
 
 const real = (p: string) => {
@@ -24,8 +27,18 @@ export function realModuleMap(map: ModuleMap): ModuleMap {
 		winners: new Map([...map.winners].map(([name, dir]) => [name, real(dir)])),
 		hostRoot: real(map.hostRoot),
 		...(map.overlay !== undefined && {overlay: real(map.overlay)}),
+		...(map.changes && {changes: new Map([...map.changes].map(([name, c]) => [name, {dir: real(c.dir), files: new Map([...c.files].map(([rel, file]) => [rel, real(file)]))}]))}),
 	};
 }
+
+const fileOf = (url: string | undefined): string | undefined => {
+	if (!url?.startsWith('file:')) return undefined;
+	try {
+		return fileURLToPath(url);
+	} catch {
+		return undefined;
+	}
+};
 
 const under = (file: string, dir: string) => file.startsWith(dir + path.sep);
 
@@ -43,19 +56,62 @@ export function mapModulePath(file: string, map: ModuleMap): string | undefined 
 	return undefined;
 }
 
+/** The host's shared code (`src/kit.ts`), asked for from a module outside the host's own folder: the host's file. */
+export function mapHostKit(file: string, map: ModuleMap): string | undefined {
+	for (const root of map.roots) {
+		const kit = path.join(path.dirname(root), 'src', 'kit');
+		if (file !== `${kit}.js` && file !== `${kit}.ts`) continue;
+		const mapped = path.join(map.hostRoot, 'src', path.basename(file));
+		return mapped === file ? undefined : mapped;
+	}
+	return undefined;
+}
+
+/** A file of the user's that takes the place of a module's: the module's file, from which its imports resolve. */
+function replacedBy(file: string, map: ModuleMap): string | undefined {
+	for (const [name, c] of map.changes ?? []) {
+		if (!under(file, c.dir)) continue;
+		const winner = map.winners.get(name);
+		for (const [rel, own] of c.files) if (own === file && winner !== undefined) return path.join(winner, rel);
+	}
+	return undefined;
+}
+
+/** The file that takes the place of a module's file, if the user changed it. */
+export function changedFile(file: string, map: ModuleMap): string | undefined {
+	for (const [name, c] of map.changes ?? []) {
+		const winner = map.winners.get(name);
+		if (winner !== undefined && under(file, winner)) return c.files.get(file.slice(winner.length + 1).split(path.sep).join('/'));
+	}
+	return undefined;
+}
+
+function withChanges(result: ResolveFnOutput, map: ModuleMap): ResolveFnOutput {
+	const file = map.changes === undefined ? undefined : fileOf(result.url);
+	const own = file === undefined ? undefined : changedFile(file, map);
+	if (own === undefined) return result;
+	const url = pathToFileURL(own);
+	url.search = new URL(result.url).search;
+	return {...result, url: url.href};
+}
+
 const isRelative = (s: string) => s.startsWith('./') || s.startsWith('../');
 const isBare = (s: string) => !isRelative(s) && !s.startsWith('/') && !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(s) && !s.startsWith('#');
 
 type Next = (specifier: string, context?: Partial<ResolveHookContext>) => ResolveFnOutput;
 
 export function resolveAcrossRoots(specifier: string, context: ResolveHookContext, next: Next, map: ModuleMap): ResolveFnOutput {
+	const changed = map.changes === undefined ? undefined : fileOf(context.parentURL);
+	const original = changed === undefined ? undefined : replacedBy(changed, map);
+	if (original !== undefined) context = {...context, parentURL: pathToFileURL(original).href};
 	const parent = context.parentURL;
 	let target: URL | undefined;
 	if (specifier.startsWith('file:')) target = new URL(specifier);
 	else if (isRelative(specifier) && parent?.startsWith('file:')) target = new URL(specifier, parent);
 
 	if (target) {
-		const mapped = mapModulePath(fileURLToPath(target), map);
+		const file = fileURLToPath(target);
+		const mapped = mapModulePath(file, map) ?? mapHostKit(file, map);
 		if (mapped === undefined) return next(specifier, context);
 		const url = pathToFileURL(mapped);
 		url.search = target.search;
@@ -63,7 +119,8 @@ export function resolveAcrossRoots(specifier: string, context: ResolveHookContex
 		return next(url.href, context);
 	}
 
-	if (map.overlay !== undefined && isBare(specifier) && parent?.startsWith('file:') && under(fileURLToPath(parent), map.overlay)) {
+	const outside = [map.overlay, ...[...(map.changes?.values() ?? [])].map(c => c.dir)].filter(d => d !== undefined);
+	if (isBare(specifier) && parent?.startsWith('file:') && outside.some(d => under(fileURLToPath(parent), d))) {
 		try {
 			return next(specifier, context);
 		} catch (error) {
@@ -97,17 +154,10 @@ export function moduleOfPath(file: string, map: ModuleMap): string | undefined {
 		if (!under(file, dir)) continue;
 		return file.slice(dir.length + 1).split(path.sep).includes('node_modules') ? undefined : name;
 	}
+	for (const [name, c] of map.changes ?? []) if (under(file, c.dir)) return name;
 	return undefined;
 }
 
-const fileOf = (url: string | undefined): string | undefined => {
-	if (!url?.startsWith('file:')) return undefined;
-	try {
-		return fileURLToPath(url);
-	} catch {
-		return undefined;
-	}
-};
 
 /** Records which module imported which, and tags a reloaded module's files with its generation. */
 export function withGeneration(result: ResolveFnOutput, parentURL: string | undefined, map: ModuleMap, state: ReloadState): ResolveFnOutput {
@@ -165,6 +215,14 @@ export function importOrder(names: readonly string[], state: ReloadState): strin
 	return out;
 }
 
+/** The map as text, for a process of its own (src/kit/child.ts), and back. */
+export const writeModuleMap = (map: ModuleMap): string => JSON.stringify({...map, winners: [...map.winners], ...(map.changes && {changes: [...map.changes].map(([name, c]) => [name, {dir: c.dir, files: [...c.files]}])})});
+
+export function readModuleMap(text: string): ModuleMap {
+	const {winners, changes, ...raw} = JSON.parse(text) as Omit<ModuleMap, 'winners' | 'changes'> & {winners: [string, string][]; changes?: [string, {dir: string; files: [string, string][]}][]};
+	return {...raw, winners: new Map(winners), ...(changes && {changes: new Map(changes.map(([name, c]) => [name, {dir: c.dir, files: new Map(c.files)}]))})};
+}
+
 let active: {map: ModuleMap; state: ReloadState} | undefined;
 
 export function registerModuleHooks(map: ModuleMap): void {
@@ -174,13 +232,22 @@ export function registerModuleHooks(map: ModuleMap): void {
 		return;
 	}
 	const current = (active = {map: resolved, state: createReloadState()});
+	Object.defineProperty(globalThis, MODULE_MAP, {value: () => (active ? writeModuleMap(active.map) : undefined), configurable: true});
 	registerHooks({
-		resolve: (specifier, context, next) => withGeneration(resolveAcrossRoots(specifier, context, next, current.map), context.parentURL, current.map, current.state),
+		resolve: (specifier, context, next) => withGeneration(withChanges(resolveAcrossRoots(specifier, context, next, current.map), current.map), context.parentURL, current.map, current.state),
 	});
 }
 
 /** The running process's reload state (undefined until the hooks are registered). */
 export const reloadState = (): ReloadState | undefined => active?.state;
+
+/** The file a module's file is read from in the running process (the user's, where they changed it). */
+export const presentFile = (file: string): string => (active && changedFile(real(file), active.map)) ?? file;
+
+/** Leaves the user's changes to one module out from now on. */
+export function withoutChanges(name: string): void {
+	if (active?.map.changes) active.map = {...active.map, changes: new Map([...active.map.changes].filter(([n]) => n !== name))};
+}
 
 /** Puts in the modules as they are found now (one added or moved since the start), keeping the reload state. */
 export function updateModuleMap(map: ModuleMap): void {

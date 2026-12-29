@@ -1,4 +1,4 @@
-import type {WsConnection} from './ws/socket.js';
+import type {WsConnection} from './socket.js';
 
 // Before a reader streams them, at most this much waits: a peer cannot fill memory while the handshake runs.
 export const INBOX_MAX_ITEMS = 16;

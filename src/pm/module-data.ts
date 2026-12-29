@@ -2,6 +2,7 @@ import {constants} from 'node:fs';
 import {copyFile, lstat, mkdir, open, readdir, rename, rmdir, unlink, utimes} from 'node:fs/promises';
 import path from 'node:path';
 import type {ExportFilter, Logger, ModuleDataFile, ModuleDataLimits, ModuleDataRead, ModuleDataReplace, ModuleDataReplaced} from '../api.js';
+import {noted} from '../log/index.js';
 import {hasControlChars} from './export-rules.js';
 import {MODULE_NAME, RESERVED_NAMES} from './manifest.js';
 
@@ -54,7 +55,7 @@ export async function readRegularFile(abs: string, maxFileBytes: number): Promis
 }
 
 async function countFiles(dir: string): Promise<number> {
-	const entries = await readdir(dir, {withFileTypes: true}).catch(() => []);
+	const entries = await readdir(dir, {withFileTypes: true}).catch(noted('folder not read', []));
 	let count = 0;
 	for (const entry of entries) count += entry.isDirectory() ? await countFiles(path.join(dir, entry.name)) : 1;
 	return count;
@@ -87,7 +88,7 @@ export async function readModuleData(
 		new Error(`${name}'s data is larger than the export limit (${limits.maxFiles} files, ${sizeText(limits.maxTotalBytes)})`);
 
 	async function walk(dir: string, rel: string) {
-		const entries = await readdir(dir, {withFileTypes: true}).catch(() => []);
+		const entries = await readdir(dir, {withFileTypes: true}).catch(noted('folder not read', []));
 		for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
 			const relPath = rel === '' ? entry.name : `${rel}/${entry.name}`;
 			const abs = path.join(dir, entry.name);
@@ -275,7 +276,7 @@ export async function replaceModuleData(root: string, items: readonly ModuleData
 				let current = target;
 				for (const part of parts.slice(0, -1)) {
 					current = path.join(current, part);
-					const stat = await lstat(current).catch(() => undefined);
+					const stat = await lstat(current).catch(noted('path not checked', undefined));
 					if (stat === undefined) {
 						await mkdir(current, {mode: 0o755});
 						journal.push({op: 'mkdir', dir: current});

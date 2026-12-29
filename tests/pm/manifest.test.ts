@@ -96,13 +96,14 @@ test('host is an optional version range', async () => {
 	}
 });
 
-test('category is one of the known labels and skill a relative SKILL.md inside the module', async () => {
-	const m = await readManifest(await manifestWith({category: 'connector', skill: 'skills/use/SKILL.md'}));
+test('category is one of the known labels and skills relative SKILL.md files inside the module', async () => {
+	const m = await readManifest(await manifestWith({category: 'connector', skills: ['SKILL.md', 'skills/use/SKILL.md']}));
 	assert.equal(m.category, 'connector');
-	assert.equal(m.skill, 'skills/use/SKILL.md');
+	assert.deepEqual(m.skills, ['SKILL.md', 'skills/use/SKILL.md']);
 	assert.equal((await readManifest(await manifestWith({}))).category, undefined);
 	await assert.rejects(readManifest(await manifestWith({category: 'magic'})), /"category" is one of io, dev/);
 	for (const skill of ['/abs/SKILL.md', '../x/SKILL.md', 'a/../SKILL.md', 'README.md', 3, 'skills//SKILL.md']) {
-		await assert.rejects(readManifest(await manifestWith({skill})), /"skill" is the relative path/, String(skill));
+		await assert.rejects(readManifest(await manifestWith({skills: [skill]})), /not a relative path of a SKILL\.md/, String(skill));
 	}
+	for (const skills of ['SKILL.md', [], ['SKILL.md', 'SKILL.md']]) await assert.rejects(readManifest(await manifestWith({skills})), /"skills"/);
 });

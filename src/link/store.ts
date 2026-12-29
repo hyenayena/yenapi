@@ -1,6 +1,7 @@
-import {chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, lstatSync, mkdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
-import {generateKeyPair, publicOf, Secret} from './noise/primitives.js';
+import {writeFileAtomicSync} from '../kit/files.js';
+import {generateKeyPair, publicOf, Secret} from '../kit/noise/primitives.js';
 import {LIMITS} from './limits.js';
 
 export const DEVICE_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -38,12 +39,7 @@ export class LinkStore {
 
 	#write(file: string, value: unknown): void {
 		this.#ensureDir();
-		const full = path.join(this.#dir, file);
-		const tmp = `${full}.${process.pid}.tmp`;
-		// A crash can leave this name behind, and in a container the service often gets the same pid again.
-		rmSync(tmp, {force: true});
-		writeFileSync(tmp, `${JSON.stringify(value, null, '\t')}\n`, {mode: 0o600, flag: 'wx'});
-		renameSync(tmp, full);
+		writeFileAtomicSync(path.join(this.#dir, file), `${JSON.stringify(value, null, '\t')}\n`);
 	}
 
 	/** The api's static key pair; made on first use. */

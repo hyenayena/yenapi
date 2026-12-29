@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import type {
 	BuildInfo,
@@ -7,6 +8,7 @@ import type {
 	EventBus,
 	GitSshResolver,
 	Logger,
+	ModuleExtension,
 	ModulePlugin,
 	ModuleServer,
 	PluginHost,
@@ -17,13 +19,16 @@ import type {
 } from '../api.js';
 import type {CredentialBroker} from '../credentials.js';
 import type {HostServer} from '../server/server.js';
-import {noopLogger} from '../log/index.js';
+import {noopLogger, tracedCommand} from '../log/index.js';
 import {RULES_MODULE, type RulesSlot} from '../rules-provider.js';
 import {registerGitSsh, releaseGitSsh} from './git-ssh.js';
+import {EXTEND, type Changes} from './changes.js';
 import type {Manifest} from './manifest.js';
 import {resolveInside} from './paths.js';
 
 export type LoadPluginsOptions = {
+	/** Gives the interpreter that has the Python libraries a module asks for. */
+	python?: (module: string, requirements: readonly string[]) => Promise<string>;
 	modules: {dir: string; manifest: Manifest}[];
 	host: {commands: Command[]};
 	events: EventBus;
@@ -37,6 +42,16 @@ export type LoadPluginsOptions = {
 	server?: HostServer;
 	/** Where a module's view calls go (the `modules` link channel). */
 	ui?: {register(module: string, calls: UiCalls): void; unregister?(module: string): void};
+	/** The user's changes to the modules; `leaveOut` makes the module's files its own again, `off` holds why. */
+	changes?: {
+		of: ReadonlyMap<string, Changes>;
+		/** Changes that do not load with the module as it is, and why; the module runs without them. */
+		off: Map<string, string>;
+		/** The module's files are its own again; it and the modules in `along` are imported anew. */
+		leaveOut: (module: string, along: readonly string[]) => void;
+	};
+	/** A module whose changes do not load fails then, instead of running without them. */
+	strict?: ReadonlySet<string>;
 	importer?: (url: string) => Promise<unknown>;
 	timeoutMs?: number;
 };
@@ -71,6 +86,7 @@ export type LoadedPlugin = {
 	name: string;
 	version: string;
 	commands: Command[];
+	python?: string;
 	/** Runs the module's own disposers (last first), then drops what it registered with the host; returns the failures. */
 	dispose: () => Promise<string[]>;
 };
@@ -118,6 +134,25 @@ function trackedServer(server: ModuleServer, offs: Set<() => void>): ModuleServe
 	};
 }
 
+/** The module did not load with the user's files in it. They are off now, and it has to be loaded anew (`leaveOut`). */
+export class ChangedFilesFailed extends Error {}
+
+function filesFailed(opts: LoadPluginsOptions, name: string, error: unknown): unknown {
+	if (opts.strict?.has(name) || !changesOf(opts, name)?.files.size) return error;
+	opts.changes!.off.set(name, `the module does not load with your files: ${reasonOf(error)}`);
+	(opts.logger ?? noopLogger).warn('changes to a module left out', {module: name, err: error});
+	return new ChangedFilesFailed(reasonOf(error));
+}
+
+/** The changes that hold for a module now. */
+const changesOf = (opts: LoadPluginsOptions, name: string): Changes | undefined => (opts.changes?.off.has(name) ? undefined : opts.changes?.of.get(name));
+
+async function extended(commands: Command[], changes: Changes, dir: string, host: PluginHost, importer: (url: string) => Promise<unknown>): Promise<Command[]> {
+	const mod = (await importer(pathToFileURL(path.join(changes.dir, EXTEND)).href)) as {default?: ModuleExtension};
+	if (typeof mod.default !== 'function') throw new Error(`${EXTEND} must export a default function`);
+	return validate(await mod.default(commands, {...host, load: async file => importer(pathToFileURL(await resolveInside(dir, file, 'load')).href)}));
+}
+
 /**
  * Loads one module's plugin. `taken` holds the command names in use elsewhere; a name the module returns that is
  * taken refuses it, and its registrations are undone then.
@@ -130,9 +165,13 @@ export async function loadPlugin(opts: LoadPluginsOptions, m: {dir: string; mani
 	const broker = opts.credentials;
 	const name = manifest.name;
 	if (/[\\/]/.test(name)) throw new Error('invalid module name');
+	const changes = changesOf(opts, name);
 	const file = await resolveInside(dir, manifest.entry as string, 'entry');
-	const mod = (await importer(pathToFileURL(file).href)) as {default?: ModulePlugin};
-	if (typeof mod.default !== 'function') throw new Error(`${manifest.entry} must export a default function`);
+	const python = manifest.python && (await opts.python?.(name, manifest.python));
+	const mod = (await importer(pathToFileURL(file).href).catch((error: unknown) => {
+		throw filesFailed(opts, name, error);
+	})) as {default?: ModulePlugin};
+	if (typeof mod.default !== 'function') throw filesFailed(opts, name, new Error(`${manifest.entry} must export a default function`));
 	const plugin = mod.default;
 	const rules = opts.rules;
 	const offs = new Set<() => void>();
@@ -141,6 +180,7 @@ export async function loadPlugin(opts: LoadPluginsOptions, m: {dir: string; mani
 		dataDir: await opts.dataDirFor(name),
 		events: trackedEvents(opts.events, offs),
 		log: logger.child(name),
+		...(python !== undefined && {python}),
 		...(opts.build && {build: opts.build}),
 		...(opts.devFailure && {devFailure: opts.devFailure}),
 		registerGitSsh: (resolve: GitSshResolver) => {
@@ -187,20 +227,33 @@ export async function loadPlugin(opts: LoadPluginsOptions, m: {dir: string; mani
 		for (const off of [...offs]) {
 			try {
 				off();
-			} catch {}
+			} catch (err) {
+				logger.warn('plugin registration not dropped', {module: name, err});
+			}
 		}
 		offs.clear();
 		return failures;
 	};
 	try {
-		const commands = validate(await withTimeout(Promise.resolve().then(() => plugin(host)), timeoutMs));
-		for (const c of commands) {
-			if (taken.has(c.name)) throw new Error(`command "${c.name}" is already defined`);
+		const free = (list: Command[]): Command[] => {
+			for (const c of list) if (taken.has(c.name)) throw new Error(`command "${c.name}" is already defined`);
+			return list;
+		};
+		let commands = free(validate(await withTimeout(Promise.resolve().then(() => plugin(host)), timeoutMs)));
+		if (changes?.extend) {
+			try {
+				commands = free(await withTimeout(extended(commands, changes, dir, host, importer), timeoutMs));
+			} catch (error) {
+				if (opts.strict?.has(name)) throw error;
+				opts.changes!.off.set(name, `${EXTEND}: ${reasonOf(error)}`);
+				logger.warn('changes to a module left out', {module: name, err: error});
+			}
 		}
-		return {name, version: manifest.version, commands, dispose};
+		for (const c of commands) tracedCommand(c, logger.child(name));
+		return {name, version: manifest.version, commands, ...(python !== undefined && {python}), dispose};
 	} catch (error) {
 		await dispose();
-		throw error;
+		throw filesFailed(opts, name, error);
 	}
 }
 
@@ -209,7 +262,8 @@ export async function loadPluginSet(opts: LoadPluginsOptions): Promise<LoadedPlu
 	const taken = new Set(opts.host.commands.map(c => c.name));
 	const loaded: LoadedPlugin[] = [];
 	const logger = opts.logger ?? noopLogger;
-	for (const m of pluginCandidates(opts.modules)) {
+	const candidates = pluginCandidates(opts.modules);
+	for (const m of candidates) {
 		const started = Date.now();
 		try {
 			const p = await loadPlugin(opts, m, taken);
@@ -217,8 +271,14 @@ export async function loadPluginSet(opts: LoadPluginsOptions): Promise<LoadedPlu
 			loaded.push(p);
 			logger.debug('plugin loaded', {module: p.name, commands: names(p.commands), ms: Date.now() - started});
 		} catch (error) {
+			if (error instanceof ChangedFilesFailed) {
+				// Modules loaded before may hold files of this one, so all of them start again, now with its own files.
+				for (const p of loaded.reverse()) await p.dispose();
+				opts.changes!.leaveOut(m.manifest.name, candidates.map(c => c.manifest.name));
+				return loadPluginSet(opts);
+			}
 			const reason = reasonOf(error);
-			logger.warn('plugin skipped', {module: m.manifest.name, reason});
+			logger.warn('plugin skipped', {module: m.manifest.name, err: error});
 			opts.log(`plugin "${m.manifest.name}" skipped: ${reason}`);
 		}
 	}

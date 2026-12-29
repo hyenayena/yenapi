@@ -2,9 +2,12 @@ import type {Logger, ServerRequestInfo, UpgradeHandler} from '../api.js';
 import {handshake, type Authenticated} from './handshake.js';
 import type {Pairings} from './pairing.js';
 import type {LinkStore} from './store.js';
-import {upgradeHandler} from './ws/http.js';
-import {RateGate} from './ws/rate.js';
-import type {WsConnection} from './ws/socket.js';
+import {upgradeHandler} from '../kit/ws/http.js';
+import {RateGate} from '../kit/ws/rate.js';
+import type {WsConnection} from '../kit/ws/socket.js';
+import {LIMITS} from './limits.js';
+
+export const LINK_PATH = '/ui';
 
 export type LinkEndpointDeps = {
 	store: LinkStore;
@@ -20,8 +23,8 @@ export type LinkEndpoint = {handle: UpgradeHandler; gate: RateGate};
 
 /** /ui on the host's web server: upgrade checks and the rate gate, then the Noise handshake. */
 export function createLinkEndpoint(deps: LinkEndpointDeps): LinkEndpoint {
-	const gate = deps.gate ?? new RateGate();
-	const handle = upgradeHandler(gate, deps.clientAddress, ws => {
+	const gate = deps.gate ?? new RateGate(LIMITS);
+	const onSocket = (ws: WsConnection): void => {
 		void handshake(ws, {store: deps.store, pairings: deps.pairings, gate, log: deps.log}).then(auth => {
 			if (!auth) return;
 			// Only a connection that also sent a valid hello earns its IP the trusted slots: a replayed first
@@ -38,6 +41,7 @@ export function createLinkEndpoint(deps: LinkEndpointDeps): LinkEndpoint {
 					},
 				);
 		});
-	});
+	};
+	const handle = upgradeHandler({path: LINK_PATH, gate, clientAddress: deps.clientAddress, limits: LIMITS, onSocket});
 	return {handle, gate};
 }

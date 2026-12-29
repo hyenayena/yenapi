@@ -1,24 +1,6 @@
-const REDACTED = '[redacted]';
-const MAX_REDACTORS = 64;
+import {maskSecrets} from '../kit/secrets.js';
 
-const BUILTINS: ReadonlyArray<[RegExp, string | ((match: string, ...groups: string[]) => string)]> = [
-	[/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[\s\S]{0,8192}?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|$)/g, REDACTED],
-	[/sk-ant-[A-Za-z0-9_-]{8,}/g, REDACTED],
-	[/sk-[A-Za-z0-9]{20,}/g, REDACTED],
-	[/gh[pousr]_[A-Za-z0-9]{30,}/g, REDACTED],
-	[/github_pat_[A-Za-z0-9_]{20,}/g, REDACTED],
-	[/AKIA[0-9A-Z]{16}/g, REDACTED],
-	[/eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, REDACTED],
-	[/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{1,512}/gi, `$1 ${REDACTED}`],
-	[
-		/((?:token|secret|password|passwd|api[_-]?key|authorization|cookie)[A-Za-z0-9_-]{0,20})(["']?\s*[=:]\s*["']?)([^\r\n]{1,1024})/gi,
-		(match, key, sep, value) => (/tokens$/i.test(key) && /^\d/.test(value) ? match : `${key}${sep}${REDACTED}`),
-	],
-	[
-		/\b([a-z][a-z0-9+.-]{0,20}:\/\/)([^\s/@?#]{1,256})@/gi,
-		(match, scheme, userinfo) => (userinfo === 'git' ? match : `${scheme}${REDACTED}@`),
-	],
-];
+const MAX_REDACTORS = 64;
 
 export type Redactor = {
 	add(redact: (text: string) => string): void;
@@ -44,10 +26,7 @@ export function createRedactor(): Redactor {
 					return '[unredactable]';
 				}
 			}
-			for (const [pattern, replacement] of BUILTINS) {
-				out = out.replace(pattern, replacement as string);
-			}
-			return out;
+			return maskSecrets(out);
 		},
 	};
 }

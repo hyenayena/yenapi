@@ -6,9 +6,10 @@ import path from 'node:path';
 import {afterEach, test} from 'node:test';
 import type {Logger} from '../../src/api.js';
 import {createLinkEndpoint} from '../../src/link/endpoint.js';
-import {CONNECT_PROTOCOL, HandshakeState} from '../../src/link/noise/handshake-state.js';
-import {generateKeyPair} from '../../src/link/noise/primitives.js';
-import {Transport} from '../../src/link/noise/transport.js';
+import {HandshakeState} from '../../src/kit/noise/handshake-state.js';
+import {CONNECT_PROTOCOL} from '../../src/link/protocol/hello.js';
+import {generateKeyPair} from '../../src/kit/noise/primitives.js';
+import {Transport} from '../../src/kit/noise/transport.js';
 import {Pairings} from '../../src/link/pairing.js';
 import {buildHello, prologue} from '../../src/link/protocol/hello.js';
 import {LinkSession, LinkSessions, SESSION_LIMITS, type Message} from '../../src/link/session.js';
@@ -223,7 +224,7 @@ test('a device forgotten while its connection was in the handshake is closed aft
 });
 
 test('a peer cannot queue more than the inbox holds before the session reads it', async () => {
-	const {Inbox, INBOX_MAX_ITEMS} = await import('../../src/link/inbox.js');
+	const {Inbox, INBOX_MAX_ITEMS} = await import('../../src/kit/ws/inbox.js');
 	let events: {onMessage(b: Buffer): void} | undefined;
 	const closed: number[] = [];
 	const ws: {listen(e: typeof events): void; close(c: number): void} = {listen: (e: typeof events) => void (events = e), close: (c: number) => void closed.push(c)};
@@ -241,7 +242,7 @@ test('a peer cannot queue more than the inbox holds before the session reads it'
 });
 
 test('the scanner vectors: every hit is found with its pattern id, no miss is', async () => {
-	const {scanText} = await import('../../src/link/protocol/scan.js');
+	const {scanText} = await import('../../src/kit/secrets.js');
 	for (const h of SCAN.hits) assert.equal(scanText(`x ${h.parts.join('')} y`), h.pattern, h.pattern);
 	for (const m of SCAN.misses) assert.equal(scanText(m), undefined, m);
 });

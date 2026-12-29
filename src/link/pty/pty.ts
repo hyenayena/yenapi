@@ -31,8 +31,8 @@ export function spawnPty(spec: PtySpec): Pty {
 	const control = child.stdio[3] as Writable;
 	let listener: ((d: Buffer) => void) | undefined;
 	child.stdout?.on('data', (d: Buffer) => listener?.(d));
-	child.stdin?.on('error', () => {});
-	control.on('error', () => {});
+	child.stdin?.on('error', () => {}); // quiet: the program ended; its exit is reported
+	control.on('error', () => {}); // quiet: as above
 	const exited = new Promise<PtyExit>(resolve => {
 		child.once('error', () => resolve({code: 127}));
 		child.once('close', (code, signal) => {

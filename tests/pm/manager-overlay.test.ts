@@ -9,7 +9,9 @@ import {test} from 'node:test';
 const home = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-overlay-')));
 process.env.YENA_HOME = home;
 process.env.YENA_DATA = path.join(home, 'data');
-const {install, list, overlayDir, remove, resolveModules, update} = await import('../../src/pm/manager.js');
+const {install, remove, update} = await import('../../src/pm/manager.js');
+const {list, resolveModules} = await import('../../src/pm/installed.js');
+const {overlayDir} = await import('../../src/pm/folders.js');
 const {modListBlocks, plainBlockLines} = await import('../../src/pm/command.js');
 
 const imageDir = path.join(home, 'modules');
@@ -73,7 +75,7 @@ test('list shows a row per copy with its origin', async () => {
 });
 
 test('remove: image-only modules refuse, an overlay copy goes and the image copy is used again', async () => {
-	await assert.rejects(remove(['core'], log), /core is part of the image; remove it from \/workplace\/yenapi and rebuild/);
+	await assert.rejects(remove(['core'], log), /core is part of the image and cannot be removed/);
 	await remove(['kit'], log);
 	assert.ok(out.includes('✗ kit (the image copy is used again)'));
 	assert.ok(!existsSync(path.join(overlay, 'kit')));
@@ -113,4 +115,15 @@ test('restore (install with no sources) brings back overlay modules from the ove
 	execFileSync('rm', ['-rf', path.join(overlay, 'extra')]);
 	await install([], log);
 	assert.ok(existsSync(path.join(overlay, 'extra', 'yena.json')));
+});
+
+test('modules the image only names are offered, not listed or updated; mod install without a name adds them', async () => {
+	const starter = await source('starter', '1.0.0');
+	await writeFile(path.join(home, 'yenapi-modules.json'), JSON.stringify({modules: {starter: {source: starter, version: '1.0.0'}}}));
+	const {offeredModules} = await import('../../src/pm/installed.js');
+	assert.deepEqual(await offeredModules(), ['starter']);
+	assert.ok(!(await list()).some(r => r.name === 'starter'));
+	await install([], log);
+	assert.deepEqual(await offeredModules(), []);
+	assert.equal((await origins()).starter, 'overlay@1.0.0');
 });

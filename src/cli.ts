@@ -7,22 +7,33 @@ import type {BuildInfo, CommandContext, CommandSwap, HeadlessMain, LineRunner, L
 import {createCredentialBroker} from './credentials.js';
 import {clearDevFailure, devLaunchTarget, publicDevFailure, errorFailure, isDevChild, reportReady, resetTerminal, runDevChild, writeDevFailure} from './dev-launch.js';
 import {createEventBus} from './events.js';
-import {createHostLogger, installProcessHooks, readLogSetting, setHostLog} from './log/index.js';
+import {createHostLogger, installProcessHooks, noted, tracedCommand, readLogSetting, setHostLog} from './log/index.js';
 import {createLogCommand, logLevelSetting} from './log-command.js';
 import {terminalText} from './log/sanitize.js';
 import {readMode, runningMode} from './mode.js';
 import {createModeCommand} from './mode-command.js';
 import {modCommand} from './pm/command.js';
 import {rulesLayout, createRulesSlot, RULES_MODULE} from './rules-provider.js';
-import {install, dataDir, moduleDataDir, RefusedInstall, modulesDir, overlayDir, resolveModules, root, stateDir, type ResolvedModule} from './pm/manager.js';
+import {ChangeStore, withSkills, type Changes} from './pm/changes.js';
+import {withWork} from './pm/work-command.js';
+import {install} from './pm/manager.js';
+import {RefusedInstall} from './pm/stage-install.js';
+import {resolveModules, type ResolvedModule} from './pm/installed.js';
+import {changesDir, dataDir, moduleDataDir, modulesDir, overlayDir, root, stateDir} from './pm/folders.js';
 import type {Manifest} from './pm/manifest.js';
-import {bumpGenerations, registerModuleHooks, reloadState, updateModuleMap, type ModuleMap} from './pm/module-hooks.js';
+import {bumpGenerations, presentFile, registerModuleHooks, reloadState, updateModuleMap, withoutChanges, type ModuleMap} from './pm/module-hooks.js';
+import type {Live} from './pm/inspect.js';
 import {createModuleRegistry} from './pm/registry.js';
 import {resolveInside} from './pm/paths.js';
-import {loadPluginSet, type LoadPluginsOptions} from './pm/plugins.js';
-import {createReloader, withReload} from './pm/reload.js';
+import {loadPluginSet, pluginCandidates, type LoadPluginsOptions} from './pm/plugins.js';
+import {CHANGED_FLAG, createReloader, STRICT_FLAG, withReload} from './pm/reload.js';
+import {setActivator} from './pm/activate.js';
+import {isRequiredModule} from './pm/required.js';
+import {run} from './pm/run.js';
+import {missingCommands, readModuleSkills} from './pm/skills.js';
+import {dropUnusedPython, modulePython} from './pm/python.js';
 import {loadableModules} from './pm/versions.js';
-import {connectService, restartingServiceAfterChange, serviceDir, startServiceServer, type ServiceConnection} from './service.js';
+import {connectService, serviceDir, startServiceServer, type ServiceConnection} from './service.js';
 import {createLinkCommand} from './link/command.js';
 import {createLinkEndpoint} from './link/endpoint.js';
 import {createCatalogChannel, withAutostart} from './link/channels/catalog.js';
@@ -32,6 +43,7 @@ import {createModulesChannel} from './link/channels/modules.js';
 import {createNotices} from './link/channels/notices.js';
 import {createTermChannel} from './link/channels/term.js';
 import {createTerminalCommand} from './link/terminal-command.js';
+import {bundleUi} from './link/ui-bundle.js';
 import {LinkSessions, type ChannelHandler} from './link/session.js';
 import {Pairings} from './link/pairing.js';
 import {LinkStore} from './link/store.js';
@@ -86,21 +98,37 @@ async function ensureCore(logger: Logger): Promise<ResolvedModule[]> {
 		logger.warn('module not loaded', {module: r.name, reasons: r.reasons.length});
 		console.warn(`Warning: module ${r.name} not loaded: ${terminalText(r.reasons.join('; '), 600)}`);
 	}
-	registerModuleHooks(moduleMap(modules));
+	registerModuleHooks(await moduleMap(modules, logger));
 	return loadable;
 }
 
-const moduleMap = (modules: readonly ResolvedModule[]): ModuleMap => ({
-	roots: overlayDir === undefined ? [modulesDir] : [modulesDir, overlayDir],
-	winners: new Map(modules.map(m => [m.manifest.name, m.dir])),
-	hostRoot: root,
-	...(overlayDir !== undefined && {overlay: overlayDir}),
-});
+const changeStore = new ChangeStore(changesDir);
+/** The user's changes to the modules as found last, and those that do not load. */
+const changesNow = new Map<string, Changes>();
+const changesOff = new Map<string, string>();
+
+/** Where the modules are, with the user's changes brought onto them as they are now. */
+async function moduleMap(modules: readonly ResolvedModule[], log: Logger): Promise<ModuleMap> {
+	const found = await changeStore.readAll(modules, (module, err) => log.warn('changes to a module not read', {module, err}));
+	changesNow.clear();
+	changesOff.clear();
+	for (const [name, c] of found) {
+		changesNow.set(name, c);
+		for (const problem of c.problems) log.warn('a change to a module has no effect', {module: name, problem});
+	}
+	return {
+		roots: overlayDir === undefined ? [modulesDir] : [modulesDir, overlayDir],
+		winners: new Map(modules.map(m => [m.manifest.name, m.dir])),
+		hostRoot: root,
+		...(overlayDir !== undefined && {overlay: overlayDir}),
+		...(found.size > 0 && {changes: found}),
+	};
+}
 
 /** The modules a reload loads: as found now (the import hooks learn where they are), without the refused ones. */
 async function reloadableModules(): Promise<ResolvedModule[]> {
 	const {modules} = await resolveModules();
-	updateModuleMap(moduleMap(modules));
+	updateModuleMap(await moduleMap(modules, logger));
 	return loadableModules(modules).modules;
 }
 
@@ -118,24 +146,15 @@ async function rootInfo(): Promise<NonNullable<BuildInfo['root']>> {
 	return {mode: runningMode(root, state), path: root, workCopy: state.devRoot};
 }
 
-async function moduleSkill(dir: string, rel: string | undefined): Promise<string | undefined> {
-	if (rel === undefined) return undefined;
-	try {
-		const base = await realpath(dir);
-		const file = await realpath(path.join(dir, rel));
-		return file.startsWith(base + path.sep) && (await stat(file)).isFile() ? file : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 async function buildInfo(modules: {dir: string; manifest: Manifest}[]): Promise<BuildInfo> {
 	const entries = await Promise.all(
 		modules.map(async m => {
 			const credentials = m.manifest.credentials ?? {};
 			const declared = Object.keys(credentials).length > 0 && {credentials: {...credentials}};
-			const skill = await moduleSkill(m.dir, m.manifest.skill);
-			return {name: m.manifest.name, version: m.manifest.version, ...declared, ...(m.manifest.category && {category: m.manifest.category}), ...(skill && {skill})};
+			const {skills, problems} = await readModuleSkills(m.dir, m.manifest.skills);
+			const taught = withSkills(skills, changesNow.get(m.manifest.name));
+			for (const problem of problems) logger.warn('skill left out', {module: m.manifest.name, problem});
+			return {name: m.manifest.name, version: m.manifest.version, ...declared, ...(m.manifest.category && {category: m.manifest.category}), ...(taught.length > 0 && {skills: taught})};
 		}),
 	);
 	return {
@@ -171,14 +190,31 @@ const reloadModules = async (args: readonly string[], ctx: CommandContext): Prom
 	if (!service) throw new Error('mod reload changes the modules the yena service runs, and it is not running: start it with ./yenapi up');
 	return service.reload(args, ctx);
 };
+// Set by checkApart for the run it starts: the modules without which that run fails.
+const mustLoad = new Set((process.env.YENA_MUST_LOAD ?? '').split(',').filter(Boolean));
+const checkApart = async (names: readonly string[]): Promise<void> => {
+	await run(process.execPath, [...process.execArgv, process.argv[1]!, '--catalog'], {env: {YENA_MUST_LOAD: names.join(',')}, trace: logger.child('pm')});
+};
+// The commands of this process, once its modules are loaded: `mod check` compares skills and descriptions with them.
+let liveCommands: Live | undefined;
+const commandDocs = async (): Promise<Live['docs']> => {
+	const core = findCore((await resolveModules()).modules);
+	const kit = core && ((await import(pathToFileURL(path.join(core.dir, 'src/kit/text.ts')).href)) as {checkCommandDocs?: Live['docs']});
+	return kit?.checkCommandDocs;
+};
+const pythonDir = path.join(stateDir, 'python');
 const hostCommands = [
-	// After a change the service starts again with the new modules; reload loads modules again in the running service.
-	restartingServiceAfterChange(withReload(modCommand, reloadModules), () => service),
+	withWork(withReload(modCommand, reloadModules), {
+		changes: changeStore,
+		tree: async () => ({hostRoot: root, modules: new Map((await resolveModules()).modules.map(m => [m.manifest.name, m.dir]))}),
+		live: async () => liveCommands && {...liveCommands, docs: await commandDocs()},
+		off: changesOff,
+		writable: async () => (await rulesSlot.current()?.writable?.()) ?? [],
+	}),
 	createUpdateCommand({
 		stateDir,
 		checkouts: () => checkoutsNow,
 		log: logger.child('updates'),
-		restartService,
 	}),
 	await createModeCommand({stateDir, codeRoot: root, writable: logOptions.writable, extraSettings: () => [logLevelSetting(logOptions)]}),
 	createLogCommand(logOptions),
@@ -198,6 +234,7 @@ const chatChannel = createChatChannel({socketPath: () => path.join(serviceDir(),
 const modulesChannel = createModulesChannel({
 	modules: async () => (await resolveModules()).modules.map(m => ({name: m.manifest.name, version: m.manifest.version, dir: m.dir, ...(m.manifest.ui !== undefined && {ui: m.manifest.ui})})),
 	log: logger.child('link'),
+	bundle: (dir, entry) => bundleUi(dir, entry, undefined, presentFile),
 });
 // What the monolith's console showed on its own (updates offered, notices), sent to the yena apps.
 const linkNotices = createNotices({sessions: () => linkSessions.all(), log: logger.child('link')});
@@ -233,14 +270,23 @@ installProcessHooks(logger);
 if (process.env.YENA_DATA) process.env.YENA_HOST_STATE = stateDir;
 
 // A one-shot run sends the service commands to the service when it runs.
-const service: ServiceConnection | undefined = serveMode || catalogMode ? undefined : await connectService().catch(() => undefined);
+const service: ServiceConnection | undefined = serveMode || catalogMode ? undefined : await connectService().catch(noted('service not reached', undefined, 'info'));
+
+// Installed, updated and removed modules reach the service at once; without one there is nothing to change.
+if (service || serveMode) {
+	setActivator({
+		reload: (names, log, strict) => reloadModules([strict ? STRICT_FLAG : CHANGED_FLAG, ...names], {print: log} as CommandContext),
+		check: checkApart,
+		restart: restartService,
+	});
+}
 
 const devChild = isDevChild(process.env) && process.send !== undefined;
 let ready = false;
 async function markReady() {
 	if (!devChild || ready) return;
 	ready = true;
-	await clearDevFailure(stateDir).catch(() => {});
+	await clearDevFailure(stateDir).catch(noted('dev failure record not removed', undefined, 'warn'));
 	reportReady();
 }
 
@@ -295,6 +341,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 	const build = await buildInfo(modules);
 	const pluginOptions: LoadPluginsOptions = {
 		modules,
+		python: (name, requirements) => modulePython(name, requirements, {dir: pythonDir}),
 		host: {commands: hostCommands},
 		events,
 		dataDirFor: moduleDataDir,
@@ -306,9 +353,33 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		rules: rulesAccess(build),
 		server: hostServer,
 		ui: modulesChannel,
+		changes: {
+			of: changesNow,
+			off: changesOff,
+			leaveOut: (name, along) => {
+				withoutChanges(name);
+				bumpGenerations(new Set([name, ...along]));
+			},
+		},
 	};
 	const pluginSet = await loadPluginSet(pluginOptions);
+	const missing = pluginCandidates(modules).map(m => m.manifest.name).filter(n => mustLoad.has(n) && !pluginSet.some(p => p.name === n));
+	if (missing.length > 0) throw new Error(`${missing.join(', ')} did not load`);
+	for (const c of hostCommands) tracedCommand(c, logger);
 	const plugins = pluginSet.flatMap(p => p.commands);
+	const known = [...hostCommands, ...plugins];
+	liveCommands = {
+		get commands() {
+			return yena.commands;
+		},
+		of: name => pluginSet.find(p => p.name === name)?.commands,
+	};
+	for (const m of serveMode ? build.modules : []) {
+		for (const s of m.skills ?? []) {
+			const missing = missingCommands(s, known);
+			if (missing.length > 0) logger.warn('skill names commands that are not here', {module: m.name, skill: s.name, missing});
+		}
+	}
 	if (!rulesSlot.current() && serveMode) {
 		logger.warn('rules module not loaded');
 		console.warn(`Warning: the ${RULES_MODULE} module is not loaded, so the modules that need it are off and no module data can be exported; run: mod install ${RULES_MODULE}`);
@@ -326,10 +397,11 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		registerUi: (calls: UiCalls) => modulesChannel.register(manifest.name, calls),
 	};
 	if (serveMode) {
+		await dropUnusedPython(pythonDir, new Set(pluginSet.flatMap(p => p.python ?? []))).catch(noted('python libraries not cleaned up', undefined, 'warn'));
 		// The checkout the user updates on the server: the dev working copy, the root in dev mode, or the container's copy.
 		checkoutsNow = [build.root?.workCopy, root, '/workplace/yenapi'].filter((d): d is string => typeof d === 'string');
 		events.on(NOTICE_TOPIC, payload => linkNotices.notice(payload));
-		const updates = await startUpdateCheck({stateDir, checkouts: checkoutsNow, events, log: logger.child('updates'), onAlert: a => linkNotices.setAlerts(a ? [a] : [])}).catch(() => undefined);
+		const updates = await startUpdateCheck({stateDir, checkouts: checkoutsNow, events, log: logger.child('updates'), onAlert: a => linkNotices.setAlerts(a ? [a] : [])}).catch(noted('update check did not start', undefined, 'warn'));
 		if (updates) {
 			logger.info('updates offered', {text: updates.text});
 			linkNotices.setAlerts([updates]);
@@ -350,7 +422,6 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 					const gone = new Set(removed);
 					yena.commands.splice(0, yena.commands.length, ...yena.commands.filter(c => !gone.has(c)), ...added);
 				}),
-			dev: async () => (await rootInfo()).mode === 'dev',
 			onModules: async now => {
 				const fresh = await buildInfo(now);
 				build.modules.splice(0, build.modules.length, ...fresh.modules);
@@ -403,6 +474,8 @@ async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0],
 	if (serverState.state === 'failed') console.error(`Warning: the web server is off: ${terminalText(serverState.error ?? 'unknown error', 300)}`);
 	logger.info('service started', {modules: yena.commands.length});
 	console.error('yena service running');
+	// A fresh image: only what yena itself needs is there.
+	if (yena.build?.modules.every(m => isRequiredModule(m.name))) console.error('No modules yet. Add the ones yena offers for a start: yenapi mod install. Then the models you want: yenapi mod install claude, gemini or grok, one or several');
 	await markReady();
 	const stop = () => {
 		log.info('service stopping');
@@ -422,8 +495,11 @@ main().then(
 		if (oneShot) finish(0);
 	},
 	async error => {
-		logger.error('fatal', {err: error});
-		if (devChild && !ready) await writeDevFailure(stateDir, {devRoot: root, pid: process.pid, ...errorFailure(error)}).catch(() => {});
+		// A line typed wrong is the user's to fix: the run was refused, nothing broke.
+		const kind = (error as {kind?: unknown} | null)?.kind;
+		if (kind !== undefined && kind !== 'failed') logger.info('run refused', {err: error});
+		else logger.error('fatal', {err: error});
+		if (devChild && !ready) await writeDevFailure(stateDir, {devRoot: root, pid: process.pid, ...errorFailure(error)}).catch(noted('dev failure not recorded', undefined, 'warn'));
 		const raw = error instanceof Error ? error.message : String(error);
 		const shown = terminalText(raw, 4 * 1024).split('\n').slice(0, 21);
 		console.error(`Error: ${shown.join('\n')}`);

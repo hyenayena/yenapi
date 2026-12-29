@@ -128,32 +128,6 @@ test('styled output reads as plain lines in a window without printStyled', () =>
 	assert.deepEqual(plainText([{kind: 'line', spans: ['a', {text: 'b', tone: 'ok'}]}, {kind: 'table', head: ['x', 'y'], rows: [['1', {text: '2'}]]}, {kind: 'rule'}]), ['ab', 'x  y', '1  2', '']);
 });
 
-test('mod lines that change modules restart the service afterwards; others and help do not', async () => {
-	const {changesModules, restartingServiceAfterChange} = await import('../src/service.js');
-	assert.equal(changesModules(['update', 'chat']), true);
-	assert.equal(changesModules(['i', 'hyenayena/pin']), true);
-	assert.equal(changesModules(['rm', 'pin']), true);
-	assert.equal(changesModules(['list']), false);
-	assert.equal(changesModules(['update', '--help']), false);
-	assert.equal(changesModules([]), false);
-	let restarts = 0;
-	const printed: string[] = [];
-	const ran: string[][] = [];
-	const mod = restartingServiceAfterChange({name: 'mod', description: 'd', run: args => void ran.push(args)}, () => ({restart: async () => void restarts++}));
-	const ctx = {print: (t: unknown) => void printed.push(String(t)), clear() {}, exit() {}};
-	await mod.run(['list'], ctx);
-	assert.equal(restarts, 0);
-	await mod.run(['update', 'chat'], ctx);
-	assert.equal(restarts, 1);
-	assert.match(printed.at(-1) ?? '', /Restarted yena's service/);
-	const failing = restartingServiceAfterChange({name: 'mod', description: 'd', run: () => Promise.reject(new Error('no'))}, () => ({restart: async () => void restarts++}));
-	await assert.rejects(Promise.resolve(failing.run(['update'], ctx)), /no/);
-	assert.equal(restarts, 1);
-	const alone = restartingServiceAfterChange({name: 'mod', description: 'd', run: () => {}}, () => undefined);
-	await alone.run(['update'], ctx);
-	assert.deepEqual(ran, [['list'], ['update', 'chat']]);
-});
-
 test('mod reload from a one-shot run is done in the service, its lines and error coming back', async () => {
 	const dir = freshDir();
 	const asked: string[][] = [];

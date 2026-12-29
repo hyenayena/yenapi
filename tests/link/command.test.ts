@@ -6,7 +6,7 @@ import {test} from 'node:test';
 import type {CommandContext, Logger} from '../../src/api.js';
 import {createLinkCommand} from '../../src/link/command.js';
 import {Pairings} from '../../src/link/pairing.js';
-import {parseCode} from '../../src/link/protocol/code.js';
+import {linkCodes} from '../../src/link/protocol/code.js';
 import {LinkStore} from '../../src/link/store.js';
 
 const noopLog: Logger = {error() {}, warn() {}, info() {}, debug() {}, addRedactor() {}, child: () => noopLog};
@@ -34,8 +34,8 @@ test('pair prints a code for this server, its key and the wss link address', asy
 	const s = setup();
 	await s.cmd.run(['pair', 'laptop'], s.ctx());
 	const code = s.out.find(l => l.startsWith('YL1-'))!;
-	const p = parseCode(code);
-	assert.deepEqual(p.apiPub, s.store.serverKey().pub);
+	const p = linkCodes.parse(code);
+	assert.deepEqual(p.pub, s.store.serverKey().pub);
 	assert.equal(p.url, 'wss://yena.example.com/ui');
 	assert.equal(s.pairings.take(p.id)?.name, 'laptop');
 	assert.ok(!s.out.some(l => /only on this machine/.test(l)));

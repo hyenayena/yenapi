@@ -6,7 +6,9 @@ import path from 'node:path';
 import {test} from 'node:test';
 import type {Logger, ModuleDataFile, ModuleLockInfo, RulesProvider} from '../../src/api.js';
 import {parseManifest} from '../../src/pm/manifest.js';
-import type {AlignItem, ResolvedModule} from '../../src/pm/manager.js';
+import type {AlignItem} from '../../src/pm/manager.js';
+import type {ResolvedModule} from '../../src/pm/installed.js';
+import {ChangeStore} from '../../src/pm/changes.js';
 import {createModuleRegistry, sourceRefusal} from '../../src/pm/registry.js';
 import {legacyProvider} from '../fixtures/legacy-export.js';
 
@@ -333,4 +335,24 @@ test('applyImport: with nothing to align the data is replaced alone', async () =
 	assert.equal(calls.length, 0);
 	assert.equal(result.replaced[0]!.written, 1);
 	assert.equal(result.plan.steps[0]!.action, 'unchanged');
+});
+
+test("the user's changes to a module go with its data and come back beside it, not in it", async () => {
+	const a = await mkModule('a', '1.0.0', {export: {deny: []}});
+	const from = await mkdtemp(path.join(tmpdir(), 'yena-reg-from-'));
+	const to = await mkdtemp(path.join(tmpdir(), 'yena-reg-to-'));
+	for (const root of [from, to]) await mkdir(path.join(root, 'a'), {recursive: true});
+	const draft = path.join(from, 'draft');
+	const store = new ChangeStore(path.join(from, 'host', 'changes'));
+	await store.start(a, draft, []);
+	await store.put(a, draft);
+	await writeFile(path.join(from, 'a', 'ok.json'), '{}');
+
+	const {files} = await registry({modules: [a], dataRoot: from}).reg.readData('a', limits);
+	assert.ok(files.some(f => f.path === '.yena-changes/extend.ts'));
+	const lock = pinned('a', '1.0.0');
+	await registry({modules: [a], image: lock, dataRoot: to}).reg.applyImport({targets: [{name: 'a', version: '1.0.0', source: 'a', commit: C1}], data: [{name: 'a', files}], backupDir: path.join(to, 'backup')}, () => {});
+	assert.equal((await new ChangeStore(path.join(to, 'host', 'changes')).read(a))?.extend, true);
+	assert.equal(await readFile(path.join(to, 'a', 'ok.json'), 'utf8'), '{}');
+	await assert.rejects(readFile(path.join(to, 'a', '.yena-changes', 'extend.ts')), /ENOENT/);
 });

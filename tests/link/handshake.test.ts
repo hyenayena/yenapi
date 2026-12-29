@@ -6,11 +6,12 @@ import {afterEach, test} from 'node:test';
 import type {Logger} from '../../src/api.js';
 import {createLinkEndpoint} from '../../src/link/endpoint.js';
 import type {Authenticated} from '../../src/link/handshake.js';
-import {CONNECT_PROTOCOL, HandshakeState, PAIR_PROTOCOL} from '../../src/link/noise/handshake-state.js';
-import {generateKeyPair} from '../../src/link/noise/primitives.js';
-import {Transport} from '../../src/link/noise/transport.js';
+import {HandshakeState} from '../../src/kit/noise/handshake-state.js';
+import {CONNECT_PROTOCOL, PAIR_PROTOCOL} from '../../src/link/protocol/hello.js';
+import {generateKeyPair} from '../../src/kit/noise/primitives.js';
+import {Transport} from '../../src/kit/noise/transport.js';
 import {Pairings} from '../../src/link/pairing.js';
-import {encodeCode, parseCode} from '../../src/link/protocol/code.js';
+import {linkCodes} from '../../src/link/protocol/code.js';
 import {fingerprint} from '../../src/link/protocol/fingerprint.js';
 import {buildHello, prologue} from '../../src/link/protocol/hello.js';
 import {LinkStore} from '../../src/link/store.js';
@@ -40,7 +41,7 @@ async function setup() {
 	});
 	const code = (name: string) => {
 		const p = pairings.create(name);
-		return encodeCode({apiPub: store.serverKey().pub, psk: p.psk, id: p.id, expires: Math.floor(p.expires / 1000), url: 'ws://127.0.0.1/ui'});
+		return linkCodes.encode({pub: store.serverKey().pub, psk: p.psk, id: p.id, expires: Math.floor(p.expires / 1000), url: 'ws://127.0.0.1/ui'});
 	};
 	return {store, pairings, sessions, port, code, endpoint};
 }
@@ -54,7 +55,7 @@ async function open(port: number): Promise<TestSocket> {
 
 /** The ui's side of pairing, as the yena app does it. */
 async function uiPair(port: number, codeText: string, ui = generateKeyPair()): Promise<{ws: TestSocket; transport?: Transport; error?: string}> {
-	const code = parseCode(codeText);
+	const code = linkCodes.parse(codeText);
 	const ws = await open(port);
 	const hello = buildHello('pair', code.id);
 	ws.send(hello);
@@ -65,7 +66,7 @@ async function uiPair(port: number, codeText: string, ui = generateKeyPair()): P
 	const m2 = await ws.next();
 	if (!m2) return {ws, error: `closed ${await ws.waitClose()}`};
 	hs.readMessage(m2);
-	if (!hs.rs?.equals(code.apiPub)) return {ws, error: 'api key mismatch'};
+	if (!hs.rs?.equals(code.pub)) return {ws, error: 'api key mismatch'};
 	ws.send(hs.writeMessage(Buffer.alloc(0)));
 	const [send, recv] = hs.split();
 	return {ws, transport: new Transport(send, recv, hs.rs)};
@@ -117,12 +118,12 @@ test('a code works once: the second try is closed with 4001', async () => {
 
 test('a wrong PSK pairs nothing; a code whose key is not this server is caught by the ui', async () => {
 	const s = await setup();
-	const real = parseCode(s.code('laptop'));
-	const wrongPsk = encodeCode({...real, psk: Buffer.alloc(32, 9)});
+	const real = linkCodes.parse(s.code('laptop'));
+	const wrongPsk = linkCodes.encode({...real, psk: Buffer.alloc(32, 9)});
 	const r = await uiPair(s.port, wrongPsk);
 	assert.equal(await r.ws.waitClose(), 4001);
 	assert.equal(s.store.devices().length, 0);
-	const forged = encodeCode({...parseCode(s.code('desk')), apiPub: generateKeyPair().pub});
+	const forged = linkCodes.encode({...linkCodes.parse(s.code('desk')), pub: generateKeyPair().pub});
 	assert.equal((await uiPair(s.port, forged)).error, 'api key mismatch');
 });
 

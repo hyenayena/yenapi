@@ -1,8 +1,10 @@
-/** RFC 6455 frames for a server: client frames must be masked; binary only for data; no fragmentation, no extensions. */
+/** RFC 6455 frames for a server: client frames must be masked, no extensions. */
 
 export const OP = {continuation: 0, text: 1, binary: 2, close: 8, ping: 9, pong: 10} as const;
 
-export type Frame = {op: number; payload: Buffer};
+const KNOWN: ReadonlySet<number> = new Set(Object.values(OP));
+
+export type Frame = {op: number; fin: boolean; payload: Buffer};
 export type ParseResult = {frame: Frame; used: number} | {need: true} | {close: number};
 
 export function parseFrame(buf: Buffer, maxPayload: number): ParseResult {
@@ -16,9 +18,7 @@ export function parseFrame(buf: Buffer, maxPayload: number): ParseResult {
 	let len = b1 & 0x7f;
 	let at = 2;
 	if (rsv !== 0 || !masked) return {close: 1002};
-	if (op === OP.continuation || (!fin && op < 8)) return {close: 1002};
-	if (op === OP.text) return {close: 1003};
-	if (![OP.binary, OP.close, OP.ping, OP.pong].includes(op as 2 | 8 | 9 | 10)) return {close: 1002};
+	if (!KNOWN.has(op)) return {close: 1002};
 	if (op >= 8 && (!fin || len > 125)) return {close: 1002};
 	if (len === 126) {
 		if (buf.length < 4) return {need: true};
@@ -36,7 +36,7 @@ export function parseFrame(buf: Buffer, maxPayload: number): ParseResult {
 	const mask = buf.subarray(at, at + 4);
 	const payload = Buffer.from(buf.subarray(at + 4, at + 4 + len));
 	for (let i = 0; i < payload.length; i++) payload[i] = (payload[i] as number) ^ (mask[i & 3] as number);
-	return {frame: {op, payload}, used: at + 4 + len};
+	return {frame: {op, fin, payload}, used: at + 4 + len};
 }
 
 export function buildFrame(op: number, payload: Uint8Array): Buffer {

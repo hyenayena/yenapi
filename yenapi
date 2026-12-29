@@ -31,10 +31,10 @@ load_env_file() {
 	done < .env
 }
 load_env_file
-# Everything in the container runs as the user who runs this script (compose.yaml user, the image's yenapi user,
-# Dockerfile), so files it makes in the projects are theirs. .env can name another user; root (0) keeps the old way.
+# Everything in the container runs as the user who runs this script (bin/start), so files it makes in the projects are theirs. .env can name another user; root (0) keeps the old way.
 : "${YENA_UID:=$(id -u)}" "${YENA_GID:=$(id -g)}"
 export YENA_UID YENA_GID
+AS="-u $YENA_UID:$YENA_GID"
 
 TABLE='status|Show the container, the service and its address (the default)
 help|Show the list of commands
@@ -63,7 +63,7 @@ console|Run a yena console command line (for a name this script also has, e.g. c
 # output is untrusted: only valid lines pass, the description printable ASCII only. No ensure_up: a Tab or
 # help must never start the container.
 catalog_raw() {
-	docker exec -e YENA_LOG=off yenapi node_modules/.bin/tsx src/cli.ts --catalog </dev/null 2>/dev/null &
+	docker exec $AS -e YENA_LOG=off yenapi node_modules/.bin/tsx src/cli.ts --catalog </dev/null 2>/dev/null &
 	cat_pid=$!
 	# The redirect keeps the watchdog from holding the pipe open after docker is done.
 	( sleep 3; kill "$cat_pid" ) >/dev/null 2>&1 &
@@ -120,7 +120,7 @@ YENA_LOG_LEVEL=<level>|Log level: error, warn, info, debug or off; overrides the
 YENA_LOG=off|Write no log; overrides the setting (log level)
 YENA_STABLE=1|Start the service from the image even in dev mode (mode dev)
 YENA_WORKPLACE=<dir>|Folder mounted as /workplace when the container is created (default: ..)
-YENA_UID, YENA_GID|The user and group everything in the container runs as (default: who runs ./yenapi; a change needs ./yenapi build and ./yenapi rebuild)
+YENA_UID, YENA_GID|The user and group everything in the container runs as (default: who runs ./yenapi; a change needs ./yenapi rebuild)
 NO_COLOR|Set to any value to turn off colours in this script and in console output
 YENA_COLOR=<depth>|Colour depth of console output: truecolor, 256, 16 or none (default: detected)
 YENA_HINTS=off|Do not print the hint: lines this script writes to stderr
@@ -373,9 +373,9 @@ run_exec() {
 	tty=''
 	[ -t 0 ] && tty=-t
 	if [ -n "${EXEC_DIR:-}" ]; then
-		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -w "$EXEC_DIR" -i $tty yenapi "$@"
+		docker exec $AS $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -w "$EXEC_DIR" -i $tty yenapi "$@"
 	else
-		docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -i $tty yenapi "$@"
+		docker exec $AS $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -i $tty yenapi "$@"
 	fi
 }
 
@@ -417,7 +417,7 @@ KILL_ALL='pat="[s]rc/cli\.ts|[r]unner/main\.ts"; n=0; for p in $(pgrep -f -- "$p
 TRACK_STOP='p=$(cat "$0" 2>/dev/null) || exit 0; rm -f "$0"; kill -HUP -"$p" 2>/dev/null || kill -HUP "$p" 2>/dev/null; exit 0'
 
 stop_tracked() {
-	docker exec yenapi sh -c "$TRACK_STOP" "$1" >/dev/null 2>&1 || true
+	docker exec $AS yenapi sh -c "$TRACK_STOP" "$1" >/dev/null 2>&1 || true
 }
 
 # self_update: like the installer on an existing checkout (./yenapi update): never over local changes, only a fast-forward, then build and recreate the container. Returns its status.
@@ -470,7 +470,7 @@ run_tracked() {
 	trap 'exit 129' HUP
 	trap 'exit 143' TERM
 	status=0
-	docker exec $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -i $tty yenapi sh -c "$TRACK_RUN" "$mark" "$@" || status=$?
+	docker exec $AS $PASS_ENV -e "YENA_STATUS_DIR=$STATUS_DIR" -i $tty yenapi sh -c "$TRACK_RUN" "$mark" "$@" || status=$?
 	if [ "$status" -eq 2 ] && [ -n "${SUGGEST_FOR:-}" ]; then
 		likely=$(suggest "$SUGGEST_FOR" || true)
 		if [ -n "$likely" ]; then
@@ -488,7 +488,7 @@ show_status() {
 		return 0
 	fi
 	printf '%s\n' 'Container: running'
-	if docker exec yenapi sh -c "$SERVICE_UP" >/dev/null 2>&1; then
+	if docker exec $AS yenapi sh -c "$SERVICE_UP" >/dev/null 2>&1; then
 		printf '%s\n' 'Service: running (./yenapi logs follows it)'
 	else
 		printf '%s\n' 'Service: not running (./yenapi logs shows why)'
@@ -568,7 +568,7 @@ case $cmd in
 			printf '%s\n' 'The container is not running; nothing to stop.'
 			exit 0
 		fi
-		exec docker exec yenapi sh -c "$KILL_ALL"
+		exec docker exec $AS yenapi sh -c "$KILL_ALL"
 		;;
 	ps) exec docker compose ps ;;
 	logs) exec docker compose logs -f ;;

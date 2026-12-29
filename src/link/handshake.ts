@@ -1,14 +1,14 @@
 import type {Logger} from '../api.js';
-import {Inbox} from './inbox.js';
 import {LIMITS} from './limits.js';
-import {CONNECT_PROTOCOL, HandshakeState, PAIR_PROTOCOL} from './noise/handshake-state.js';
-import {Transport} from './noise/transport.js';
+import {HandshakeState} from '../kit/noise/handshake-state.js';
+import {Transport} from '../kit/noise/transport.js';
+import {Inbox} from '../kit/ws/inbox.js';
+import type {RateGate} from '../kit/ws/rate.js';
+import type {WsConnection} from '../kit/ws/socket.js';
 import type {Pairings} from './pairing.js';
 import {fingerprint} from './protocol/fingerprint.js';
-import {chooseVersion, parseHello, prologue} from './protocol/hello.js';
+import {chooseVersion, CONNECT_PROTOCOL, PAIR_PROTOCOL, parseHello, prologue} from './protocol/hello.js';
 import type {LinkStore} from './store.js';
-import type {RateGate} from './ws/rate.js';
-import type {WsConnection} from './ws/socket.js';
 
 export const CLOSE_AUTH = 4001;
 export const CLOSE_VERSION = 4002;

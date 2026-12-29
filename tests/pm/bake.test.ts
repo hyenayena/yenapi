@@ -15,24 +15,22 @@ async function writeModule(dir: string, manifest: Record<string, unknown>) {
 	await writeFile(path.join(dir, 'yena.json'), JSON.stringify(manifest));
 }
 
-test('local copies run their install scripts, locked modules missing from the context are fetched, the record lists both', async () => {
-	await writeModule(path.join(home, 'modules', 'core'), {name: 'core', version: '1.0.0'});
-	await writeModule(path.join(home, 'modules', 'rules'), {name: 'rules', version: '0.1.0'});
-	await writeModule(path.join(home, 'modules', 'local'), {name: 'local', version: '0.2.0', install: 'touch installed'});
+test('a local copy runs its install script, a required module missing from the context is fetched as locked, others stay out', async () => {
+	await writeModule(path.join(home, 'modules', 'core'), {name: 'core', version: '1.0.0', install: 'touch installed'});
 	await mkdir(path.join(home, 'modules', 'empty-repo'), {recursive: true});
 	const src = path.join(home, 'src-remote');
-	await writeModule(src, {name: 'remote', version: '0.3.0', install: 'touch installed'});
-	await writeFile(path.join(home, 'yenapi-modules.json'), JSON.stringify({modules: {remote: {source: src, version: '0.3.0'}}}));
+	await writeModule(src, {name: 'rules', version: '0.3.0', install: 'touch installed'});
+	await writeFile(path.join(home, 'yenapi-modules.json'), JSON.stringify({modules: {rules: {source: src, version: '0.3.0'}, chat: {source: '/nowhere', version: '1.0.0'}}}));
 
 	const lines: string[] = [];
 	const record = await bakeModules(l => void lines.push(l));
-	assert.ok(existsSync(path.join(home, 'modules', 'local', 'installed')));
-	assert.ok(existsSync(path.join(home, 'modules', 'remote', 'installed')));
+	assert.ok(existsSync(path.join(home, 'modules', 'core', 'installed')));
+	assert.ok(existsSync(path.join(home, 'modules', 'rules', 'installed')));
 	assert.deepEqual(
 		record.modules.map(m => [m.name, m.version, m.from]),
-		[['core', '1.0.0', 'local'], ['local', '0.2.0', 'local'], ['remote', '0.3.0', 'lock'], ['rules', '0.1.0', 'local']],
+		[['core', '1.0.0', 'local'], ['rules', '0.3.0', 'lock']],
 	);
-	assert.equal(record.modules.find(m => m.name === 'remote')?.source, src);
+	assert.equal(record.modules.find(m => m.name === 'rules')?.source, src);
 	assert.ok(lines.includes('! empty-repo: no yena.json, skipped'));
 	assert.deepEqual(await readImageRecord(home), JSON.parse(await readFile(path.join(home, 'yenapi-image.json'), 'utf8')));
 });

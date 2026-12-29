@@ -10,7 +10,9 @@ import type {ModuleDataFile} from '../../src/api.js';
 const home = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-align-')));
 process.env.YENA_HOME = home;
 delete process.env.YENA_DATA;
-const {alignPinned, install, resolveModules, RefusedInstall} = await import('../../src/pm/manager.js');
+const {alignPinned, install} = await import('../../src/pm/manager.js');
+const {resolveModules} = await import('../../src/pm/installed.js');
+const {RefusedInstall} = await import('../../src/pm/stage-install.js');
 
 const modulesDir = path.join(home, 'modules');
 const lockFile = path.join(home, 'yenapi-modules.json');

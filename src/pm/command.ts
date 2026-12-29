@@ -2,14 +2,16 @@ import type {Command, StyledBlock, StyledCell, StyledSpan, Subcommand} from '../
 import {readImageRecord} from './bake.js';
 import {fixVersions, parseFixArgs} from './fix.js';
 import {usageError} from '../usage-error.js';
-import {install, list, lockRoot, overlayEnabled, remove, update, type ModuleStatus} from './manager.js';
+import {install, remove, update} from './manager.js';
+import {lockRoot} from './lock-root.js';
+import {list, offeredModules, overlayEnabled, type ModuleStatus} from './installed.js';
 
 const subcommands: Subcommand[] = [
 	{
 		name: 'install',
 		aliases: ['i'],
 		usage: 'mod install [--account <name>] [source]…',
-		description: 'Install modules (no sources: restore all from yenapi-modules.json)',
+		description: 'Install modules (no sources: the set yena offers for a start, and all installed here before)',
 		args: [{name: 'source', description: 'Module to install; the forms are in the notes'}],
 		options: [{name: '--account', value: '<name>', description: "Fetch private modules with this account's SSH key"}],
 		notes: [
@@ -17,7 +19,7 @@ const subcommands: Subcommand[] = [
 			'Several at once: mod install core dev task',
 			'Version: append #branch, #tag or #commit, e.g. core#v1.2',
 			'Private module: mod install --account <name> owner/repo (over ssh with that account; kept in the lock file for restores and updates)',
-			'With YENA_DATA the modules go to the overlay',
+			'The running service has them at once, no restart; one that does not load goes back to the version before',
 		],
 		agent: 'confirm',
 	},
@@ -195,6 +197,8 @@ export const modCommand: Command = {
 				const modules = await list();
 				if (modules.length === 0) return log('No modules. Try: mod install user/repo');
 				const blocks = modListBlocks(modules, await readImageRecord());
+				const offered = await offeredModules();
+				if (offered.length > 0) blocks.push({kind: 'line', spans: [{text: `Not installed, but offered for a start: ${offered.join(', ')}. "mod install" adds them all.`, tone: 'muted'}]});
 				return ctx.printStyled ? ctx.printStyled(blocks) : log(plainBlockLines(blocks).join('\n'));
 			}
 			case undefined:

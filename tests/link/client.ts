@@ -1,7 +1,7 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {connect, type Socket} from 'node:net';
 import {once} from 'node:events';
-import {buildFrame, OP} from '../../src/link/ws/frames.js';
+import {buildFrame, OP} from '../../src/kit/ws/frames.js';
 
 /** A minimal ui-side WebSocket for tests: masked binary frames out, the server's unmasked frames in. */
 export class TestSocket {

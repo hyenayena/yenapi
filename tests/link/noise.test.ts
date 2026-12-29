@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {CONNECT_PROTOCOL, HandshakeState, PAIR_PROTOCOL} from '../../src/link/noise/handshake-state.js';
-import {CipherState} from '../../src/link/noise/cipher-state.js';
-import {generateKeyPair, publicOf} from '../../src/link/noise/primitives.js';
-import {Transport} from '../../src/link/noise/transport.js';
+import {HandshakeState} from '../../src/kit/noise/handshake-state.js';
+import {CONNECT_PROTOCOL, PAIR_PROTOCOL} from '../../src/link/protocol/hello.js';
+import {CipherState} from '../../src/kit/noise/cipher-state.js';
+import {generateKeyPair, publicOf} from '../../src/kit/noise/primitives.js';
+import {Transport} from '../../src/kit/noise/transport.js';
 
 type Vector = {
 	protocol_name: string;
@@ -119,7 +120,7 @@ test('transport: replayed or reordered messages fail, rekey keeps both sides in 
 });
 
 test('the nonce counter refuses to wrap', () => {
-	const c = new CipherState();
+	const c = new CipherState('AESGCM');
 	c.initializeKey(Buffer.alloc(32, 3));
 	c.n = (1n << 64n) - 1n;
 	assert.throws(() => c.encryptWithAd(Buffer.alloc(0), Buffer.from('x')), /nonce exhausted/);

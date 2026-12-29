@@ -1,0 +1,9 @@
+#!/bin/sh
+# yenapi in the container: docker exec -it <container> yenapi <words> runs one console line (yenapi help lists them), as
+# the user the service runs as, whoever docker exec comes in as.
+[ $# -gt 0 ] || set -- help
+if [ "$(id -u)" = 0 ] && [ -r /run/yena/user ]; then
+	user=$(cat /run/yena/user)
+	exec setpriv --reuid "${user%:*}" --regid "${user#*:}" --clear-groups node /app/dist/cli.js --run -- "$@"
+fi
+exec node /app/dist/cli.js --run -- "$@"
