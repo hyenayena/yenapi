@@ -2,33 +2,33 @@
 	"modules": {
 		"account": {
 			"source": "account",
-			"version": "0.9.10",
-			"commit": "d28e3a0f7cd3d5094a9b5f5d9bfb6b5679bef699"
+			"version": "0.9.13",
+			"commit": "f46170bf1e08d6714cac74a2e3a1b85f1fdbd770"
 		},
 		"chat": {
 			"source": "chat",
-			"version": "0.7.63",
-			"commit": "80732358a17c454c88408aca52eb141eaf364a48"
+			"version": "0.7.67",
+			"commit": "39912c20d2cd8cb38b050c96d98cb32637188ab7"
 		},
 		"core": {
 			"source": "core",
-			"version": "0.23.43",
-			"commit": "e8fd4f79c5aa3120a27f1e6776ff45012e06952e"
+			"version": "0.23.45",
+			"commit": "a6a592fe367d7584973582fcbb3d8f3895150995"
 		},
 		"md": {
 			"source": "md",
-			"version": "0.1.4",
-			"commit": "d2fd45d8956f89c2a66c6861bb01781151aab235"
+			"version": "0.1.6",
+			"commit": "e79caf476581c0d0b21f80caeed941270543a152"
 		},
 		"project": {
 			"source": "project",
-			"version": "0.4.11",
-			"commit": "1fcecd32d6daf63dea6967d740b8c0b83e163700"
+			"version": "0.4.13",
+			"commit": "25f65682269d713a35b1b8177c5e29882506ca86"
 		},
 		"rules": {
 			"source": "rules",
-			"version": "0.2.3",
-			"commit": "5fd62d46b686a27a2155be7c3c49a3eca84b2c67"
+			"version": "0.2.6",
+			"commit": "59111157063826afb800716af35e56200e72e67e"
 		}
 	}
 }
