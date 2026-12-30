@@ -2,8 +2,8 @@
 	"modules": {
 		"account": {
 			"source": "account",
-			"version": "0.9.13",
-			"commit": "f46170bf1e08d6714cac74a2e3a1b85f1fdbd770"
+			"version": "0.9.14",
+			"commit": "3b5c5ce6ecec2d694eff842ee4567c9d4a3b1613"
 		},
 		"chat": {
 			"source": "chat",
