@@ -30,8 +30,10 @@ RUN printf '%s\n' \
 # main config: the sandbox hides /etc/ssh/ssh_config.d (Claude Code masks that folder, not the main file).
 RUN printf '\nInclude /data/account/ssh_config\n' >> /etc/ssh/ssh_config
 # The projects belong to the user yena runs as, but Docker Desktop on a Mac sometimes reports a mounted folder as
-# root's (after a docker exec -w into it), and git would then refuse the repository as someone else's.
-RUN git config --system --add safe.directory '/workplace/*'
+# root's (after a docker exec -w into it), and git would then refuse the repository as someone else's. The same goes for
+# the data when it is a folder of the Mac (a checkout's .yenapi): mod install fetches modules there.
+RUN git config --system --add safe.directory '/workplace/*' \
+	&& git config --system --add safe.directory '/data/*'
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install
