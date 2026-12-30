@@ -40,7 +40,7 @@ import {createCatalogChannel, withAutostart} from './link/channels/catalog.js';
 import {createChatChannel} from './link/channels/chat.js';
 import {createRunChannel} from './link/channels/run.js';
 import {createModulesChannel} from './link/channels/modules.js';
-import {createNotices} from './link/channels/notices.js';
+import {ALERTS_TOPIC, createNotices} from './link/channels/notices.js';
 import {createTermChannel} from './link/channels/term.js';
 import {createTerminalCommand} from './link/terminal-command.js';
 import {bundleUi} from './link/ui-bundle.js';
@@ -401,6 +401,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		// The checkout the user updates on the server: the dev working copy, the root in dev mode, or the container's copy.
 		checkoutsNow = [build.root?.workCopy, root, '/workplace/yenapi'].filter((d): d is string => typeof d === 'string');
 		events.on(NOTICE_TOPIC, payload => linkNotices.notice(payload));
+		linkNotices.setAsk(add => events.emit(ALERTS_TOPIC, {add}));
 		const updates = await startUpdateCheck({stateDir, checkouts: checkoutsNow, events, log: logger.child('updates'), onAlert: a => linkNotices.setAlerts(a ? [a] : [])}).catch(noted('update check did not start', undefined, 'warn'));
 		if (updates) {
 			logger.info('updates offered', {text: updates.text});
