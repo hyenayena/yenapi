@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {LIMITS} from './limits.js';
-import {Secret} from './noise/primitives.js';
+import {Secret} from '../kit/noise/primitives.js';
 
 export type PendingPairing = {name: string; psk: Secret; expires: number};
 

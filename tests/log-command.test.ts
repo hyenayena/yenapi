@@ -5,7 +5,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 import type {CommandContext, Subcommand} from '../src/api.js';
 import {createLogCommand, logLevelSetting} from '../src/log-command.js';
-import {createHostLogger, readLogSetting} from '../src/log/index.js';
+import {createHostLogger, readLogSetting, withTrace} from '../src/log/index.js';
 
 async function fixture(env: NodeJS.ProcessEnv = {}, writable = true) {
 	const root = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-logcmd-')));
@@ -133,5 +133,45 @@ test('every value sets the level and the one-line answer names it', async () => 
 		assert.equal(f.logger.level(), value);
 		assert.equal(await readLogSetting(f.root), value);
 		assert.match(f.lines[0]!, new RegExp(`^Log level: ${value}`));
+	}
+});
+
+test('log problems counts the same failures together, and log show follows one of them by its id', async () => {
+	const {logger, command, lines, ctx} = await fixture();
+	const chat = logger.child('chat');
+	for (let i = 0; i < 3; i++) {
+		withTrace(() => {
+			chat.debug('turn sent', {chars: 12});
+			chat.warn('turn failed', {err: new Error('no answer')});
+		});
+	}
+	logger.child('voice').info('spoke');
+	await command.run(['problems'], ctx);
+	assert.equal(lines.length, 1);
+	assert.match(lines[0]!, /warn chat #[0-9a-f]{8} turn failed: Error: no answer \(3 times\)$/);
+	const id = /#([0-9a-f]{8})/.exec(lines[0]!)![1]!;
+	lines.length = 0;
+	await command.run(['show', '--trace', `#${id}`], ctx);
+	assert.equal(lines.length, 2);
+	assert.match(lines[0]!, /debug chat #\w+ turn sent chars=12$/);
+	assert.match(lines[1]!, /turn failed\n {4}Error: no answer \(.*log-command\.test\.ts:\d+:\d+\)?/);
+});
+
+test('log show filters by level, module, text and count, and refuses what it does not know', async () => {
+	const {logger, command, lines, ctx} = await fixture();
+	for (const n of [1, 2, 3]) logger.child('chat').child('hub').info(`turn ${n}`);
+	logger.child('voice').warn('mute');
+	await command.run(['show', '--module', 'chat', '--last', '2'], ctx);
+	assert.deepEqual(lines.slice(1).map(l => l.slice(15)), ['info chat.hub turn 2', 'info chat.hub turn 3']);
+	assert.match(lines[0]!, /^1 earlier records not shown/);
+	lines.length = 0;
+	await command.run(['show', '--level', 'warn', '--since', '1h'], ctx);
+	await command.run(['show', '--find', 'TURN 1'], ctx);
+	assert.deepEqual(lines.map(l => l.slice(15)), ['warn voice mute', 'info chat.hub turn 1']);
+	lines.length = 0;
+	await command.run(['show', '--trace', 'ffffffff'], ctx);
+	assert.deepEqual(lines, ['No records match.']);
+	for (const bad of [['--nope', '1'], ['--level'], ['--level', 'loud'], ['--since', 'yesterday'], ['--last', '0']]) {
+		await assert.rejects(async () => command.run(['show', ...bad], ctx), (e: Error & {kind?: string}) => e.kind === 'usage', bad.join(' '));
 	}
 });

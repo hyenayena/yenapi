@@ -3,7 +3,7 @@ import {mkdir, rm, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {hostLog} from '../log/index.js';
 import {gitSshFor} from './git-ssh.js';
-import {installDir, root} from './manager.js';
+import {installDir, root} from './folders.js';
 import {parseManifest, readManifest, type Manifest} from './manifest.js';
 import {run, type Log} from './run.js';
 import {officialModuleName, parseSource} from './source.js';

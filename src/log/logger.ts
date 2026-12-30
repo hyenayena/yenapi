@@ -5,6 +5,8 @@ import {isThreshold, LEVELS, resolveLogLevel, type LogLevel, type LogLevelSource
 import {noopLogger} from './noop.js';
 import {createRedactor, type Redactor} from './redact.js';
 import {cleanText, escapeLine, MESSAGE_CAP, serializeFields, type Scrub} from './sanitize.js';
+import {createRecorder} from './recorder.js';
+import {currentTrace, withTrace} from './trace.js';
 import {openSink, type Sink, type SinkIo} from './sink.js';
 
 export type HostLogger = Logger & {
@@ -38,6 +40,7 @@ const disabled = (redactor: Redactor, resolved: ResolvedLogLevel): HostLogger =>
 	const logger: HostLogger = {
 		...noopLogger,
 		child: () => logger,
+		trace: withTrace,
 		addRedactor: redact => redactor.add(redact),
 		redact: text => redactor.apply(text),
 		close() {},
@@ -56,6 +59,7 @@ export function createHostLogger(opts: HostLoggerOptions): HostLogger {
 		try {
 			onWarn(message);
 		} catch {
+			// quiet: the log cannot report on itself
 		}
 	};
 
@@ -75,12 +79,17 @@ export function createHostLogger(opts: HostLoggerOptions): HostLogger {
 	let source: LogLevelSource = config.source;
 	let variable = config.variable;
 	let threshold = level === 'off' ? -1 : LEVELS.indexOf(level);
+	const recorder = createRecorder();
 	const listeners = new Set<(level: LogThreshold) => void>();
 
-	const render = (level: LogLevel, scope: string, message: unknown, fields?: LogFields): string => {
+	const render = (level: LogLevel, scope: string, message: unknown, fields?: LogFields, kept = false): string => {
 		const scrub: Scrub = {redact: redactor.apply, ctl: 0};
 		const build = (msg: string, data: Record<string, unknown> | undefined) => {
 			const record: Record<string, unknown> = {ts: now().toISOString(), level, scope, pid, msg};
+			const trace = currentTrace();
+			if (trace !== undefined) record.trace = trace;
+			// Left out by the level at first, written because of a failure after it.
+			if (kept) record.kept = true;
 			if (data) record.data = data;
 			if (scrub.ctl > 0) record.ctl = scrub.ctl;
 			return escapeLine(JSON.stringify(record));
@@ -125,9 +134,17 @@ export function createHostLogger(opts: HostLoggerOptions): HostLogger {
 	const make = (scope: string): Logger => {
 		const emit = (at: LogLevel) => (message: string, fields?: LogFields) => {
 			try {
-				if (LEVELS.indexOf(at) > threshold) return;
-				sink?.write(render(at, scope || 'host', message, fields));
+				if (level === 'off') return;
+				const name = scope || 'host';
+				if (LEVELS.indexOf(at) > threshold) {
+					// Who chose to write only warnings or errors gets only them.
+					if (level === 'info') recorder.keep({trace: currentTrace(), scope: name, line: render(at, name, message, fields, true)});
+					return;
+				}
+				if (at === 'warn' || at === 'error') for (const line of recorder.take(currentTrace(), name)) sink?.write(line);
+				sink?.write(render(at, name, message, fields));
 			} catch {
+				// quiet: the log cannot report on itself
 			}
 		};
 		return {
@@ -143,11 +160,13 @@ export function createHostLogger(opts: HostLoggerOptions): HostLogger {
 				try {
 					redactor.add(redact);
 				} catch {
+					// quiet: the log cannot report on itself
 				}
 			},
 			redact: text => redactor.apply(text),
 			level: () => level,
 			onLevel: subscribe,
+			trace: withTrace,
 		};
 	};
 
@@ -155,6 +174,7 @@ export function createHostLogger(opts: HostLoggerOptions): HostLogger {
 		try {
 			sink?.write(render('info', 'log', 'level changed', {from, to}));
 		} catch {
+			// quiet: the log cannot report on itself
 		}
 	};
 
@@ -173,12 +193,14 @@ export function createHostLogger(opts: HostLoggerOptions): HostLogger {
 		level = next;
 		threshold = next === 'off' ? -1 : LEVELS.indexOf(next);
 		source = 'setting';
+		if (next !== 'info') recorder.clear();
 		variable = undefined;
 		if (next !== 'off') noteChange(from, next);
 		for (const listener of [...listeners]) {
 			try {
 				listener(next);
 			} catch {
+				// quiet: the log cannot report on itself
 			}
 		}
 		return {ok: true};

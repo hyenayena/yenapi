@@ -58,7 +58,7 @@ async function setup(sources: Record<string, string>) {
 }
 
 /** A reloader over real plugin files, with an importer that sees each generation as a new URL. */
-async function harness(sources: Record<string, string>, opts: {dev?: boolean; core?: string[]} = {}) {
+async function harness(sources: Record<string, string>, opts: {core?: string[]} = {}) {
 	const {base, modules} = await setup(sources);
 	const state = createReloadState();
 	for (const name of opts.core ?? []) state.imports.set('core', new Set([name]));
@@ -86,7 +86,6 @@ async function harness(sources: Record<string, string>, opts: {dev?: boolean; co
 		},
 		state: () => state,
 		swap: () => async (removed, added) => void swaps.push({removed: removed.map(c => c.name), added: added.map(c => c.name)}),
-		dev: async () => opts.dev ?? true,
 		log: noop,
 	});
 	const lines: string[] = [];
@@ -128,13 +127,11 @@ test('mod reload with no names reloads every module, and one that imports a relo
 	assert.deepEqual(h.lines, ['Reloaded ga 1.0.0, gb 1.0.0']);
 });
 
-test('mod reload refuses core, unknown modules, modules core imports, and outside dev mode', async () => {
+test('mod reload refuses core, unknown modules and modules core imports', async () => {
 	const h = await harness({xa: counting('xa'), xb: counting('xb')}, {core: ['xb']});
 	await assert.rejects(h.run('core'), /core is the console itself/);
 	await assert.rejects(h.run('nope'), /No such module with a plugin: nope/);
 	await assert.rejects(h.run('xb'), /core uses xb/);
-	const off = await harness({xc: counting('xc')}, {dev: false});
-	await assert.rejects(off.run('xc'), /dev mode only/);
 	assert.deepEqual(h.swaps, []);
 });
 
@@ -159,4 +156,13 @@ test('withReload adds the subcommand and sends reload lines to the reloader', as
 	await cmd.run(['reload', 'a', 'b'], {print() {}, clear() {}, exit() {}});
 	await cmd.run(['reload', '--help'], {print() {}, clear() {}, exit() {}});
 	assert.deepEqual(seen, [['a', 'b'], ['base']]);
+});
+
+test('changed modules: the installer names one that is gone or has no plugin, and core or what it imports asks for a restart', async () => {
+	const h = await harness({ca: counting('ca'), cb: counting('cb')}, {core: ['cb']});
+	await h.run('--changed', 'ca', 'library');
+	assert.deepEqual(h.lines, ['Reloaded ca 1.0.0']);
+	for (const name of ['core', 'cb']) await assert.rejects(h.run('--changed', name), {kind: 'restart'});
+	await writeFile(path.join(h.modules[0]!.dir, 'index.mjs'), 'export default () => { throw new Error("broken"); };');
+	await assert.rejects(h.run('--changed', 'ca'), /ca did not load: broken/);
 });

@@ -1,16 +1,19 @@
 import {execFile} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type {EventBus, Logger, StartupAlert} from './api.js';
+import {noted} from './log/index.js';
 import {gitSshFor} from './pm/git-ssh.js';
 import {parseManifest} from './pm/manifest.js';
-import {installedModules, locksByOrigin, root, type LockInfo} from './pm/manager.js';
+import {locksByOrigin, type LockInfo} from './pm/lock-root.js';
+import {installedModules} from './pm/installed.js';
+import {root} from './pm/folders.js';
 import {scrubbedEnv} from './pm/run.js';
 import {parseSource} from './pm/source.js';
 import {parsePlainVersion} from './pm/versions.js';
+import {writeFileAtomic} from './kit/files.js';
 
 /** After start the UI looks for updates in the background, at most once a day, and says what to run. */
 export const UPDATE_ENV = 'YENA_UPDATE_CHECK';
@@ -158,11 +161,7 @@ export async function readReport(stateDir: string): Promise<UpdateReport | undef
 }
 
 export async function writeReport(stateDir: string, r: UpdateReport): Promise<void> {
-	await mkdir(stateDir, {recursive: true});
-	const file = path.join(stateDir, FILE);
-	const tmp = `${file}.${randomUUID()}.tmp`;
-	await writeFile(tmp, JSON.stringify(r), {mode: 0o600, flag: 'wx'});
-	await rename(tmp, file);
+	await writeFileAtomic(path.join(stateDir, FILE), JSON.stringify(r), {dirMode: 0o755});
 }
 
 /** What to tell the user, or nothing when everything is current. */
@@ -179,7 +178,7 @@ export async function stillOpen(r: UpdateReport, deps: {checkouts: string[]; git
 	const git = deps.git ?? realGit;
 	let yenapi = r.yenapi;
 	const checkout = deps.checkouts.find(d => existsSync(path.join(d, '.git')));
-	if (yenapi?.sha && checkout && (await contains(checkout, yenapi.sha, git).catch(() => false))) yenapi = undefined;
+	if (yenapi?.sha && checkout && (await contains(checkout, yenapi.sha, git).catch(noted('checkout not compared', false)))) yenapi = undefined;
 	let installed: Map<string, string> | undefined;
 	try {
 		installed = new Map((await (deps.modules ?? installedWithSources)()).map(m => [m.name, m.version]));

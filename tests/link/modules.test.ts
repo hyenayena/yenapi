@@ -44,6 +44,12 @@ test('a module\'s ui bundles its own files; react, ink and core\'s kit stay for 
 	assert.ok(!b.code.includes('TextField = () => null'), 'the kit is not copied in');
 	assert.equal(b.sha256, createHash('sha256').update(b.code).digest('hex'));
 	assert.equal(b.size, Buffer.byteLength(b.code));
+	// A file the user changed goes in from where they keep it, with the module's own imports.
+	put('../changed.ts', "export {TextField} from '../../../core/src/kit/ui.js';\nexport const mine = 'changed by the user';\nconsole.log(mine);\n");
+	const own = path.resolve(root, '../changed.ts');
+	const c = await bundleUi(path.join(root, 'task'), 'src/ui/app.ts', undefined, f => (f.endsWith('src/ui/kit.ts') ? own : f));
+	assert.match(c.code, /changed by the user/);
+	assert.ok(c.inputs!.includes(own));
 	await assert.rejects(bundleUi(path.join(root, 'bad'), 'src/ui/app.ts'), /run in the yena app/);
 	await assert.rejects(bundleUi(path.join(root, 'worse'), 'src/ui/app.ts'), /import their own files, react, ink and core's kits/);
 });

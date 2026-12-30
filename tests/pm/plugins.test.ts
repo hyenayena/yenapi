@@ -235,7 +235,7 @@ test('loaded and skipped plugins are logged, console text unchanged', async () =
 	const skipped = recs.find(r => r.msg === 'plugin skipped');
 	assert.equal(skipped?.level, 'warn');
 	assert.equal(skipped?.fields?.module, 'b');
-	assert.equal(skipped?.fields?.reason, 'boom');
+	assert.equal((skipped?.fields?.err as Error).message, 'boom');
 });
 
 test('an old-style plugin that ignores log still loads without a logger option', async () => {

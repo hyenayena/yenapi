@@ -69,6 +69,7 @@ export function openSink(opts: SinkOptions): Sink {
 			try {
 				io.fchmodSync(dirFd, DIR_MODE);
 			} catch {
+				// quiet: the log cannot report on itself
 			}
 		} finally {
 			io.closeSync(dirFd);
@@ -81,12 +82,14 @@ export function openSink(opts: SinkOptions): Sink {
 			try {
 				io.fchmodSync(newFd, FILE_MODE);
 			} catch {
+				// quiet: the log cannot report on itself
 			}
 			size = stat.size;
 		} catch (err) {
 			try {
 				io.closeSync(newFd);
 			} catch {
+				// quiet: the log cannot report on itself
 			}
 			throw err;
 		}
@@ -126,6 +129,7 @@ export function openSink(opts: SinkOptions): Sink {
 					io.ftruncateSync(fd, 0);
 					size = 0;
 				} catch {
+					// quiet: the log cannot report on itself
 				}
 				return;
 			}
@@ -136,6 +140,7 @@ export function openSink(opts: SinkOptions): Sink {
 		try {
 			io.closeSync(oldFd);
 		} catch {
+			// quiet: the log cannot report on itself
 		}
 	};
 
@@ -157,6 +162,7 @@ export function openSink(opts: SinkOptions): Sink {
 		try {
 			rotate();
 		} catch {
+			// quiet: the log cannot report on itself
 		}
 	}
 
@@ -188,6 +194,7 @@ export function openSink(opts: SinkOptions): Sink {
 			try {
 				io.closeSync(fd);
 			} catch {
+				// quiet: the log cannot report on itself
 			}
 		},
 	};

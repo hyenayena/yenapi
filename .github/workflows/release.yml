@@ -1,0 +1,104 @@
+# A new version on main becomes a release (.github/workflows/release.yml of hyenayena/.github) and an image on Docker Hub.
+# The image is built and checked first, so a version whose image does not work is not released; it gets its name last.
+# Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN (an access token that may read and write). Without them the image is still
+# built and checked, and the version is released on GitHub only.
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: release
+env:
+  IMAGE: docker.io/hyenayena/yenapi
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+      hub: ${{ steps.hub.outputs.on }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: version
+        run: |
+          version=$(jq -er .version package.json)
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+            echo "::notice::v$version is already released"
+          else
+            echo "new=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - id: hub
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$USERNAME" ] && [ -n "$TOKEN" ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no Docker Hub secrets: the image is not published"
+          fi
+  image:
+    needs: version
+    if: needs.version.outputs.new != ''
+    strategy:
+      matrix:
+        include:
+          - {os: ubuntu-24.04, arch: amd64}
+          - {os: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker buildx create --use
+      - name: build
+        run: docker buildx build --load -t yenapi:check .
+      - name: check
+        # The runner's Ubuntu forbids bubblewrap's namespaces twice: in Docker's AppArmor profile and for every program.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          CHECK_OPTS='--security-opt apparmor=unconfined' scripts/image-check.sh yenapi:check
+      - name: push without a name
+        if: needs.version.outputs.hub == 'true'
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.new }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          printf %s "$TOKEN" | docker login -u "$USERNAME" --password-stdin
+          docker buildx build . --provenance=mode=max --sbom=true --metadata-file meta.json \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true"
+          jq -er '."containerimage.digest"' meta.json > "digest-$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.version.outputs.hub == 'true'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}
+  release:
+    needs: image
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: hyenayena/.github/.github/workflows/release.yml@main
+  publish:
+    needs: [version, release]
+    if: needs.version.outputs.hub == 'true' && needs.release.outputs.released != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+      - name: name the image
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          VERSION: ${{ needs.release.outputs.released }}
+        run: |
+          printf %s "$TOKEN" | docker login -u "$USERNAME" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$IMAGE@$(cat digest-amd64)" "$IMAGE@$(cat digest-arm64)"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"

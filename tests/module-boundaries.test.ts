@@ -1,153 +1,17 @@
 import assert from 'node:assert/strict';
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, describe, it} from 'node:test';
-import {fileURLToPath} from 'node:url';
+import {boundaryProblems} from '../src/pm/boundaries.js';
 
-const PUBLIC: Record<string, string[]> = {core: ['src/kit/text.ts', 'src/kit/ui.ts']};
-const DEFAULT_PUBLIC = ['src/public.ts', 'src/public-ui.ts'];
-const isUiEntry = (rel: string): boolean => {
-	const unix = rel.split(path.sep).join('/');
-	return unix === 'core/src/kit/ui.ts' || /^[^/]+\/src\/public-ui\.ts$/.test(unix);
-};
-const KIT_ADAPTERS = ['src/kit.ts', 'src/ui/kit.ts'];
-const HOST_TYPES = 'src/api.ts';
-
-type Ref = {spec: string; typeOnly: boolean; kind: 'static' | 'dynamic' | 'url'};
-
-function refs(source: string): Ref[] {
-	const out: Ref[] = [];
-	const stat = /(?:^|\n)\s*(import|export)(\s+type\b)?[^'";]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|\n)\s*import\s*['"]([^'"]+)['"]/g;
-	for (const m of source.matchAll(stat)) out.push({spec: (m[3] ?? m[4]) as string, typeOnly: Boolean(m[2]), kind: 'static'});
-	for (const m of source.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)(\.[A-Z])?/g)) out.push({spec: m[1] as string, typeOnly: Boolean(m[2]), kind: 'dynamic'});
-	for (const m of source.matchAll(/new URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g)) {
-		if (/\.(ts|tsx|mts|js|mjs)$/.test(m[1] as string)) out.push({spec: m[1] as string, typeOnly: false, kind: 'url'});
-	}
-	return out;
+function checkModules(root: string): string[] {
+	const dir = path.join(root, 'modules');
+	const names = existsSync(dir) ? readdirSync(dir).filter(n => existsSync(path.join(dir, n, 'yena.json'))) : [];
+	return boundaryProblems({hostRoot: root, modules: new Map(names.map(n => [n, path.join(dir, n)]))}).map(p => p.text);
 }
-
-function walk(dir: string): string[] {
-	if (!existsSync(dir)) return [];
-	return readdirSync(dir).flatMap(name => {
-		if (name === 'node_modules' || name.startsWith('.')) return [];
-		const full = path.join(dir, name);
-		return statSync(full).isDirectory() ? walk(full) : /\.(ts|tsx|mts|mjs|js)$/.test(name) ? [full] : [];
-	});
-}
-
-const toTs = (p: string): string => {
-	for (const c of [p, p.replace(/\.js$/, '.ts'), p.replace(/\.js$/, '.tsx'), `${p}.ts`]) if (existsSync(c) && statSync(c).isFile()) return c;
-	return p.replace(/\.js$/, '.ts');
-};
-
-export function checkModules(root: string): string[] {
-	const modulesDir = path.join(root, 'modules');
-	const names = existsSync(modulesDir)
-		? readdirSync(modulesDir).filter(n => existsSync(path.join(modulesDir, n, 'yena.json'))).sort()
-		: [];
-	const problems: string[] = [];
-	const declared = new Map<string, Record<string, {optional?: boolean}>>();
-	const declaredNames = (name: string) => Object.keys(declared.get(name) ?? {});
-	for (const name of names) {
-		const manifest = JSON.parse(readFileSync(path.join(modulesDir, name, 'yena.json'), 'utf8')) as {dependencies?: Record<string, {optional?: boolean}>};
-		declared.set(name, manifest.dependencies ?? {});
-	}
-	const publicOf = (name: string) => (PUBLIC[name] ?? DEFAULT_PUBLIC).map(p => path.join(modulesDir, name, p));
-
-	for (const name of names) {
-		const dir = path.join(modulesDir, name);
-		const used = new Set<string>();
-		for (const area of ['src', 'tests']) {
-			for (const file of walk(path.join(dir, area))) {
-				const rel = path.relative(dir, file);
-				const adapter = rel.startsWith(`src${path.sep}deps${path.sep}`) || KIT_ADAPTERS.includes(rel);
-				for (const ref of refs(readFileSync(file, 'utf8'))) {
-					if (!ref.spec.startsWith('.')) continue;
-					const target = path.resolve(path.dirname(file), ref.spec);
-					if (target === dir || target.startsWith(dir + path.sep)) continue;
-					const where = `${name}/${rel}: ${ref.spec}`;
-					if (toTs(target) === path.join(root, HOST_TYPES)) {
-						if (!ref.typeOnly) problems.push(`${where} imports host values (only \`import type\` from src/api.ts)`);
-						continue;
-					}
-					const other = path.relative(modulesDir, target).split(path.sep)[0] as string;
-					if (target.startsWith(root + path.sep) && !target.startsWith(modulesDir + path.sep)) {
-						problems.push(`${where} reaches into the host (only src/api.ts types)`);
-						continue;
-					}
-					if (!names.includes(other)) {
-						problems.push(`${where} leaves the modules`);
-						continue;
-					}
-					if (area === 'tests') {
-						problems.push(`${where}: tests import their own module and host types only`);
-						continue;
-					}
-					if (!publicOf(other).includes(toTs(target))) problems.push(`${where} is not ${other}'s public entry`);
-					if (!adapter) problems.push(`${where}: only adapter files (src/deps/*.ts) import other modules`);
-					const dep = declared.get(name)?.[other];
-					if (!dep) problems.push(`${where}: ${other} is not in ${name}'s yena.json dependencies`);
-					else if (ref.kind === 'url' && dep.optional !== true) problems.push(`${where}: ${other} is loaded at runtime, so ${name}'s yena.json must declare it with "optional": true`);
-					// A type-only import is erased at runtime, so it loads nothing of an optional dependency.
-					else if (ref.kind !== 'url' && !ref.typeOnly && dep.optional === true) problems.push(`${where}: ${other} is imported statically, so ${name}'s yena.json must not declare it optional`);
-					used.add(other);
-				}
-			}
-		}
-		// An optional dependency may be reached only through the host (its credentials) or a computed URL: its
-		// version range still holds, so only a required one has to be imported.
-		for (const dep of declaredNames(name)) {
-			if (!names.includes(dep) || declared.get(name)?.[dep]?.optional === true) continue;
-			if (!used.has(dep)) problems.push(`${name}/yena.json: dependency ${dep} is declared but never imported`);
-		}
-	}
-
-	const state = new Map<string, 'open' | 'done'>();
-	const visit = (n: string, trail: string[]): void => {
-		if (state.get(n) === 'done') return;
-		if (state.get(n) === 'open') {
-			problems.push(`dependency cycle: ${[...trail.slice(trail.indexOf(n)), n].join(' -> ')}`);
-			return;
-		}
-		state.set(n, 'open');
-		// An optional dependency is loaded when it is there, at runtime: it sets no order, so it makes no cycle.
-		for (const d of declaredNames(n)) if (names.includes(d) && declared.get(n)?.[d]?.optional !== true) visit(d, [...trail, n]);
-		state.set(n, 'done');
-	};
-	for (const n of names) visit(n, []);
-
-	for (const name of names) {
-		for (const entry of publicOf(name)) {
-			if (!existsSync(entry) || isUiEntry(path.relative(modulesDir, entry))) continue;
-			const seen = new Set<string>();
-			const stack = [entry];
-			while (stack.length > 0) {
-				const file = stack.pop() as string;
-				if (seen.has(file) || !existsSync(file)) continue;
-				seen.add(file);
-				for (const ref of refs(readFileSync(file, 'utf8'))) {
-					if (ref.typeOnly) continue;
-					if (/^(react|ink)(\/|$)/.test(ref.spec)) problems.push(`${path.relative(modulesDir, entry)} loads ${ref.spec} (through ${path.relative(modulesDir, file)})`);
-					else if (ref.spec.startsWith('.')) {
-						const next = toTs(path.resolve(path.dirname(file), ref.spec));
-						if (isUiEntry(path.relative(modulesDir, next))) problems.push(`${path.relative(modulesDir, entry)} reaches the UI entry ${path.relative(modulesDir, next)}`);
-						else stack.push(next);
-					}
-				}
-			}
-		}
-	}
-	return problems;
-}
-
-const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 describe('module boundaries', () => {
-	it('hold for the installed modules', {skip: !existsSync(path.join(root, 'modules')) && 'no modules installed'}, () => {
-		assert.deepEqual(checkModules(root), []);
-	});
-
 	const tmp = mkdtempSync(path.join(tmpdir(), 'yena-boundaries-'));
 	after(() => rmSync(tmp, {recursive: true, force: true}));
 	const make = (files: Record<string, string>): string => {
@@ -185,6 +49,13 @@ describe('module boundaries', () => {
 		assert.deepEqual(checkModules(dir), []);
 	});
 
+	it('accept the host kit through src/deps/host.ts only', () => {
+		const files = (at: string) => ({'src/kit.ts': 'export const k = 1;\n', 'modules/a/yena.json': manifest(), [`modules/a/src/${at}`]: `export {k} from '${'../'.repeat(at.split('/').length + 2)}src/kit.js';\n`});
+		assert.deepEqual(checkModules(make(files('deps/host.ts'))), []);
+		assert.match(checkModules(make(files('index.ts'))).join('\n'), /only src\/deps\/host\.ts imports the host's shared code/);
+		assert.match(checkModules(make(files('deps/other.ts'))).join('\n'), /only src\/deps\/host\.ts/);
+	});
+
 	it('accept an optional dependency imported for types only, reached without an import, or in a cycle', () => {
 		const dir = make({
 			'modules/a/yena.json': manifest([], ['b', 'c']),
@@ -194,6 +65,16 @@ describe('module boundaries', () => {
 			'modules/c/yena.json': manifest(),
 		});
 		assert.deepEqual(checkModules(dir), []);
+	});
+
+	it('accept an optional dependency that is not installed, and no other missing module', () => {
+		const dir = make({
+			'modules/a/yena.json': manifest(['c'], ['b']),
+			'modules/a/src/deps/b.ts': "const u = new URL('../../../b/src/public.ts', import.meta.url);\n",
+			'modules/a/src/deps/c.ts': "export {f} from '../../../c/src/public.js';\n",
+			'modules/a/src/deps/d.ts': "const u = new URL('../../../d/src/public.ts', import.meta.url);\n",
+		});
+		assert.deepEqual(checkModules(dir), ['a/src/deps/c.ts: ../../../c/src/public.js leaves the modules', 'a/src/deps/d.ts: ../../../d/src/public.ts leaves the modules']);
 	});
 
 	it('require a runtime-loaded dependency to be optional and an optional one not to be imported', () => {

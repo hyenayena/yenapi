@@ -1,18 +1,21 @@
 import type {CipherState} from './cipher-state.js';
-import {dh, DH_LEN, generateKeyPair, NoiseError, publicOf, Secret} from './primitives.js';
+import {dh, DH_LEN, generateKeyPair, NoiseError, publicOf, Secret, type Cipher} from './primitives.js';
 import {SymmetricState} from './symmetric-state.js';
 
-export const PAIR_PROTOCOL = 'Noise_XXpsk3_25519_AESGCM_SHA256';
-export const CONNECT_PROTOCOL = 'Noise_IK_25519_AESGCM_SHA256';
+/** The two handshakes yena uses: pairing with a one-time code's key, and connecting with known keys. */
+export type HandshakePattern = 'XXpsk3' | 'IK';
+
+export const protocolName = (pattern: HandshakePattern, cipher: Cipher): string => `Noise_${pattern}_25519_${cipher}_SHA256`;
 
 type Token = 'e' | 's' | 'ee' | 'es' | 'se' | 'ss' | 'psk';
 
-const PATTERNS: Record<string, {pre: 'none' | 'rs'; messages: Token[][]; psk: boolean}> = {
-	[PAIR_PROTOCOL]: {pre: 'none', messages: [['e'], ['e', 'ee', 's', 'es'], ['s', 'se', 'psk']], psk: true},
-	[CONNECT_PROTOCOL]: {pre: 'rs', messages: [['e', 'es', 's', 'ss'], ['e', 'ee', 'se']], psk: false},
+const PATTERNS: Record<HandshakePattern, {pre: 'none' | 'rs'; messages: Token[][]; psk: boolean}> = {
+	XXpsk3: {pre: 'none', messages: [['e'], ['e', 'ee', 's', 'es'], ['s', 'se', 'psk']], psk: true},
+	IK: {pre: 'rs', messages: [['e', 'es', 's', 'ss'], ['e', 'ee', 'se']], psk: false},
 };
 
 export type HandshakeOptions = {
+	/** Noise's own name of the protocol (`protocolName`). */
 	protocol: string;
 	initiator: boolean;
 	prologue: Uint8Array;
@@ -42,10 +45,11 @@ export class HandshakeState {
 	readonly #onRemoteStatic: ((pub: Buffer) => boolean) | undefined;
 
 	constructor(o: HandshakeOptions) {
-		const p = PATTERNS[o.protocol];
-		if (!p) throw new NoiseError('unsupported protocol');
+		const [, pattern, cipher] = /^Noise_(XXpsk3|IK)_25519_(AESGCM|ChaChaPoly)_SHA256$/.exec(o.protocol) ?? [];
+		if (pattern === undefined) throw new NoiseError('unsupported protocol');
+		const p = PATTERNS[pattern as HandshakePattern];
 		if (p.psk && (!o.psk || o.psk.length !== 32)) throw new NoiseError('a 32-byte PSK is needed');
-		this.#ss = new SymmetricState(o.protocol);
+		this.#ss = new SymmetricState(o.protocol, cipher as Cipher);
 		this.#initiator = o.initiator;
 		this.#messages = p.messages;
 		this.#usesPsk = p.psk;

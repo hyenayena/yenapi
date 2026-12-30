@@ -1,6 +1,6 @@
 /** Limits of the yena link protocol v1 (protocol/README.md) and of the /ui endpoint. */
 export const LIMITS = {
-	wsMessage: 65_535,
+	message: 65_535,
 	handshakeMessage: 1024,
 	helloMs: 5_000,
 	handshakeMs: 10_000,

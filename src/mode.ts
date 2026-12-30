@@ -1,5 +1,7 @@
-import {mkdir, readFile, rename, stat, writeFile} from 'node:fs/promises';
+import {readFile, stat} from 'node:fs/promises';
 import path from 'node:path';
+import {writeFileAtomic} from './kit/files.js';
+import {noted} from './log/index.js';
 
 export type RootMode = 'image' | 'dev';
 
@@ -21,11 +23,7 @@ export async function readMode(stateDir: string): Promise<ModeState> {
 }
 
 export async function writeMode(stateDir: string, state: ModeState): Promise<void> {
-	await mkdir(stateDir, {recursive: true});
-	const file = path.join(stateDir, FILE);
-	const tmp = `${file}.${process.pid}.tmp`;
-	await writeFile(tmp, JSON.stringify(state, null, '\t') + '\n');
-	await rename(tmp, file);
+	await writeFileAtomic(path.join(stateDir, FILE), JSON.stringify(state, null, '\t') + '\n', {mode: 0o644, dirMode: 0o755});
 }
 
 const REQUIRED: {rel: string; dir: boolean}[] = [
@@ -38,7 +36,7 @@ export async function checkDevRoot(dir: string): Promise<void> {
 	if (!path.isAbsolute(dir)) throw new Error(`The dev root must be an absolute path: ${dir}`);
 	const missing: string[] = [];
 	for (const {rel, dir: isDir} of REQUIRED) {
-		const st = await stat(path.join(dir, rel)).catch(() => undefined);
+		const st = await stat(path.join(dir, rel)).catch(noted('dev root not checked', undefined));
 		if (!st || st.isDirectory() !== isDir) missing.push(rel);
 	}
 	if (missing.length > 0) throw new Error(`${dir} cannot run yena: missing ${missing.join(', ')}`);

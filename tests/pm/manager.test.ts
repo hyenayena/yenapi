@@ -27,7 +27,8 @@ test('install, broken manifest and remove log pm lifecycle records', async () =>
 	};
 	const {setHostLog} = await import('../../src/log/index.js');
 	setHostLog(make('host'));
-	const {install, installedModules, remove} = await import('../../src/pm/manager.js');
+	const {install, remove} = await import('../../src/pm/manager.js');
+	const {installedModules} = await import('../../src/pm/installed.js');
 
 	const src = path.join(home, 'src-mod');
 	await mkdir(src);

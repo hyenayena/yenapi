@@ -257,7 +257,7 @@ test('cancelling the run ends its open question; a fresh session asks again', as
 
 test('output full of control characters still fits: pieces are measured as JSON, escapes included', async () => {
 	const {chunks, jsonBytes} = await import('../../src/link/channels/run.js');
-	const {MAX_PLAINTEXT} = await import('../../src/link/noise/transport.js');
+	const {MAX_PLAINTEXT} = await import('../../src/kit/noise/transport.js');
 	const text = '\x00\x1b'.repeat(40_000) + 'end';
 	const parts = chunks(text);
 	assert.equal(parts.join(''), text);

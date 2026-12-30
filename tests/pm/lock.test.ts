@@ -8,7 +8,7 @@ import {beforeEach, test} from 'node:test';
 const home = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-lock-')));
 process.env.YENA_HOME = home;
 delete process.env.YENA_DATA;
-const {lockRoot} = await import('../../src/pm/manager.js');
+const {lockRoot} = await import('../../src/pm/lock-root.js');
 
 const out: string[] = [];
 const log = (l: string) => void out.push(l);

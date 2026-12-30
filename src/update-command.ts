@@ -1,5 +1,6 @@
 import type {Command, Logger} from './api.js';
 import {usageError} from './usage-error.js';
+import {noted} from './log/index.js';
 import {update as updateModules} from './pm/manager.js';
 import {checkUpdates, writeReport, type CheckDeps, type UpdateReport} from './updates.js';
 
@@ -8,8 +9,6 @@ export type UpdateCommandDeps = {
 	/** The checkouts to look in, as for the start check (known only once the build info is read). */
 	checkouts: () => string[];
 	log: Logger;
-	/** Starts the service again so it loads the new modules; throws when there is no service to restart. */
-	restartService?: () => Promise<void> | void;
 	check?: (deps: CheckDeps) => Promise<UpdateReport>;
 	updateModules?: (names: string[], log: (line: string) => void) => Promise<void>;
 };
@@ -43,7 +42,7 @@ export function createUpdateCommand(deps: UpdateCommandDeps): Command {
 			ctx.print(yenapiOnly ? 'Looking for updates of yenapi…' : 'Looking for updates…');
 			const r = await (deps.check ?? checkUpdates)({checkouts: deps.checkouts(), log: deps.log, ...(yenapiOnly && {modules: async () => []})});
 			// A yenapi-only check knows nothing new about the modules, so the cached report keeps what it had for them.
-			if (!yenapiOnly) await writeReport(deps.stateDir, r).catch(() => {});
+			if (!yenapiOnly) await writeReport(deps.stateDir, r).catch(noted('update report not saved', undefined, 'warn'));
 			const failedNote = r.failed > 0 ? ` (${r.failed} could not be checked; see the log)` : '';
 			const news = describe(r);
 			if (news.length === 0) return ctx.print(`${yenapiOnly ? 'yenapi is' : 'yenapi and its modules are'} up to date${failedNote}`);
@@ -56,12 +55,8 @@ export function createUpdateCommand(deps: UpdateCommandDeps): Command {
 				);
 			}
 			// The modules are on disk now; a fresh report keeps the start notice from offering them again.
-			if (!yenapiOnly) await writeReport(deps.stateDir, {...r, modules: []}).catch(() => {});
+			if (!yenapiOnly) await writeReport(deps.stateDir, {...r, modules: []}).catch(noted('update report not saved', undefined, 'warn'));
 			if (r.yenapi) ctx.print('To update yenapi itself, run ./yenapi update on the server.');
-			if (r.modules.length === 0) return;
-			if (!deps.restartService) return ctx.print('Restart the yenapi service (./yenapi restart) to use the new modules.');
-			ctx.print('Restarting the yenapi service to load the new modules…');
-			await deps.restartService();
 		},
 	};
 }

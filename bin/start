@@ -1,0 +1,59 @@
+#!/bin/sh
+# The image's entry point. It starts as root only to pick the user yena runs as and to give that user yena's folders;
+# the service (bin/serve) and everything it runs have no root.
+#   docker run … yenapi            the service
+#   docker run --rm yenapi seccomp prints the seccomp profile the models' command sandbox needs (README, Quick start)
+set -eu
+case ${1-} in
+	'') ;;
+	seccomp) exec cat /app/seccomp.json ;;
+	*)
+		printf 'yenapi: unknown word "%s". Without words it starts the service; seccomp prints the seccomp profile.\n' "$1" >&2
+		exit 2
+		;;
+esac
+
+# Started with docker run --user: the choice is made already.
+[ "$(id -u)" = 0 ] || exec sh /app/bin/serve
+
+# YENA_UID and YENA_GID, else whose the projects are, so files yena makes there are theirs; 1000 when that is root or
+# nobody mounted any (Docker Desktop shows its shares as root's and gives new files to the right user by itself).
+uid=${YENA_UID:-$(stat -c %u /workplace)}
+gid=${YENA_GID:-$(stat -c %g /workplace)}
+if [ -z "${YENA_UID:-}" ] && [ "$uid" = 0 ]; then
+	uid=1000
+	gid=${YENA_GID:-1000}
+fi
+case $uid$gid in
+	*[!0-9]*)
+		printf 'yenapi: YENA_UID and YENA_GID are numbers (id -u and id -g show yours), not "%s" and "%s".\n' "$uid" "$gid" >&2
+		exit 2
+		;;
+esac
+
+# ssh and git need the user to have a name; an image user with the same number gives way.
+group=$(awk -F: -v id="$gid" '$3 == id {print $1; exit}' /etc/group.image)
+cp /etc/group.image /run/yena/group
+[ -n "$group" ] || printf 'yenapi:x:%s:\n' "$gid" >> /run/yena/group
+if [ "$uid" = 0 ]; then
+	cp /etc/passwd.image /run/yena/passwd
+else
+	awk -F: -v id="$uid" '$3 != id' /etc/passwd.image > /run/yena/passwd
+	printf 'yenapi:x:%s:%s::/home/yenapi:/bin/sh\n' "$uid" "$gid" >> /run/yena/passwd
+fi
+printf '%s:%s\n' "$uid" "$gid" > /run/yena/user
+
+if [ "$uid" != 0 ]; then
+	chown "$uid:$gid" /home/yenapi
+	# What yena made as another user goes to this one; only what someone else owns is touched, so mostly this only looks.
+	for dir in /data /stage /workplace/yenapi; do
+		[ -d "$dir" ] || continue
+		# -xdev: never into another mount.
+		# A file system that keeps no owners (Docker Desktop's shares on a Mac) refuses chown: no reason not to start.
+		find "$dir" -xdev \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} + ||
+			printf 'yenapi: some files in %s could not be given to user %s\n' "$dir" "$uid" >&2
+	done
+	setpriv --reuid "$uid" --regid "$gid" --clear-groups test -w /workplace ||
+		printf 'yenapi: user %s cannot write in the projects folder; set YENA_UID and YENA_GID to its owner (docker run -e YENA_UID=…)\n' "$uid" >&2
+fi
+exec setpriv --reuid "$uid" --regid "$gid" --clear-groups sh /app/bin/serve

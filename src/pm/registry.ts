@@ -18,7 +18,13 @@ import type {
 	RulesProvider,
 } from '../api.js';
 import {hostLog} from '../log/index.js';
-import {alignPinned, dataDir, imageVersionOf, locksByOrigin, OFFICIAL_ORIGIN, resolveModules, type AlignItem, type ResolvedModule, type StagedModules} from './manager.js';
+import {activate, restartFor} from './activate.js';
+import {alignPinned, type AlignItem} from './manager.js';
+import {imageVersionOf, locksByOrigin, OFFICIAL_ORIGIN} from './lock-root.js';
+import {type StagedModules} from './stage-install.js';
+import {resolveModules, type ResolvedModule} from './installed.js';
+import {dataDir} from './folders.js';
+import {ChangeStore} from './changes.js';
 import {hasControlChars} from './export-rules.js';
 import type {Manifest} from './manifest.js';
 import {readModuleCode} from './module-code.js';
@@ -34,11 +40,15 @@ export type RegistryDeps = {
 	alignPinned: typeof alignPinned;
 	imageVersionOf: (name: string) => Promise<string | undefined>;
 	dataRoot: string;
+	changes: ChangeStore;
 	hostVersion: string;
 	log: Logger;
 	exec?: typeof run;
 	rules?: () => RulesProvider | undefined;
 };
+
+/** Where an export carries the user's changes to a module (changes.ts), among the module's data. */
+const CHANGES = '.yena-changes/';
 
 const NO_RULES_NOTE = 'the rules module is not loaded, so no module data was exported';
 
@@ -116,6 +126,7 @@ export function createModuleRegistry(overrides: Partial<RegistryDeps> = {}): Mod
 		alignPinned,
 		imageVersionOf,
 		dataRoot: dataDir,
+		changes: new ChangeStore(path.join(overrides.dataRoot ?? dataDir, 'host', 'changes')),
 		hostVersion: 'unknown',
 		log: hostLog().child('registry'),
 		...overrides,
@@ -171,7 +182,14 @@ export function createModuleRegistry(overrides: Partial<RegistryDeps> = {}): Mod
 		const provider = deps.rules?.();
 		const filter = await provider?.exportFilter(dirsOf(name, m.dir, m.manifest), 'data');
 		const read = await readModuleData(deps.dataRoot, name, filter, limits, deps.log);
-		return provider === undefined ? {...read, notes: [...read.notes, NO_RULES_NOTE]} : read;
+		if (provider === undefined) return {...read, notes: [...read.notes, NO_RULES_NOTE]};
+		const changes = await deps.changes.pack(name);
+		if (changes.length === 0) return read;
+		if (read.defaultDeny) return {...read, notes: [...read.notes, 'your changes to it are not in the file either']};
+		const files = [...read.files, ...changes.map(f => ({...f, path: CHANGES + f.path}))];
+		const bytes = files.reduce((sum, f) => sum + f.data.byteLength, 0);
+		if (files.length > limits.maxFiles || bytes > limits.maxTotalBytes) throw new Error(`${name}'s data with your changes to it is larger than the export limit`);
+		return {...read, files};
 	}
 
 	async function readCode(name: string, limits: ModuleDataLimits): Promise<ModuleDataRead> {
@@ -267,11 +285,16 @@ export function createModuleRegistry(overrides: Partial<RegistryDeps> = {}): Mod
 				const source = staged?.get(item.name) ?? (have.has(item.name) ? {manifest: have.get(item.name)!.manifest, dir: have.get(item.name)!.dir} : undefined);
 				filters.set(item.name, source && (await provider?.exportFilter(dirsOf(item.name, source.dir, source.manifest), 'data')));
 			}
-			replaced = await replaceModuleData(deps.dataRoot, request.data, {
+			const data = request.data.map(d => ({...d, files: d.files.filter(f => !f.path.startsWith(CHANGES))}));
+			replaced = await replaceModuleData(deps.dataRoot, data, {
 				backupDir: request.backupDir,
 				rulesFor: name => filters.get(name),
 				log: deps.log,
 			});
+			for (const d of request.data) {
+				const changes = d.files.filter(f => f.path.startsWith(CHANGES)).map(f => ({...f, path: f.path.slice(CHANGES.length)}));
+				if (changes.length > 0) await deps.changes.unpack(d.name, changes);
+			}
 		};
 
 		const items: AlignItem[] = [];
@@ -285,6 +308,13 @@ export function createModuleRegistry(overrides: Partial<RegistryDeps> = {}): Mod
 			await replace();
 		} else {
 			await deps.alignPinned(items, log, staged => replace(staged), {hostVersion: deps.hostVersion, ...(deps.exec && {exec: deps.exec})});
+		}
+		const changed = [...new Set([...items.map(i => i.name), ...request.data.map(d => d.name)])];
+		try {
+			if ((await activate(changed, log)) === 'restart') await restartFor(changed, log);
+		} catch (err) {
+			deps.log.warn('imported modules did not all load', {err});
+			log(`Warning: imported, but ${(err as Error).message}`);
 		}
 		deps.log.info('import applied', {aligned: items.length, modules: request.data.length});
 		return {plan, replaced};

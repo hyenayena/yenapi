@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {builtinModules} from 'node:module';
 import path from 'node:path';
 
@@ -24,13 +25,15 @@ type Esbuild = typeof import('esbuild');
 /**
  * Bundles a module's `ui` file (`entry`, inside `moduleDir`). Its own files and its packages go in; react, ink and core's
  * kit stay outside for the app to give; node's modules and any other file outside the module are refused, so the views
- * reach the server only through their calls.
+ * reach the server only through their calls. `present` gives the file a module's file is read from (the user's own,
+ * where they changed it).
  */
-export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbuild): Promise<UiBundle> {
+export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbuild, present: (file: string) => string = f => f): Promise<UiBundle> {
 	const build = esbuild ?? (await import('esbuild'));
 	const root = path.resolve(moduleDir);
 	const modulesRoot = path.dirname(root);
 	const inside = (file: string): boolean => file === root || file.startsWith(root + path.sep);
+	const changed: string[] = [];
 	const result = await build.build({
 		entryPoints: [path.join(root, entry)],
 		absWorkingDir: root,
@@ -48,6 +51,12 @@ export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbui
 			{
 				name: 'yena-ui',
 				setup(b) {
+					b.onLoad({filter: /\.[jt]sx?$/}, async args => {
+						const file = present(args.path);
+						if (file === args.path) return undefined;
+						changed.push(file);
+						return {contents: await readFile(file, 'utf8'), loader: path.extname(file).slice(1) as 'ts' | 'tsx' | 'js' | 'jsx', resolveDir: path.dirname(args.path)};
+					});
 					b.onResolve({filter: /.*/}, args => {
 						if (args.kind === 'entry-point') return undefined;
 						const spec = args.path;
@@ -70,6 +79,6 @@ export async function bundleUi(moduleDir: string, entry: string, esbuild?: Esbui
 	const code = out.text;
 	const size = Buffer.byteLength(code);
 	if (size > BUNDLE_BYTES) throw new Error(`the ui bundle is ${size} bytes; at most ${BUNDLE_BYTES}`);
-	const inputs = Object.keys(result.metafile?.inputs ?? {}).map(f => path.resolve(root, f));
+	const inputs = Object.keys(result.metafile?.inputs ?? {}).map(f => path.resolve(root, f)).concat(changed);
 	return {code, size, sha256: createHash('sha256').update(code).digest('hex'), inputs};
 }

@@ -2,6 +2,8 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import type {CredentialAccess, ModuleExportRules} from '../api.js';
 import {parseExportRules} from './export-rules.js';
+import {requirementsProblem} from './python.js';
+import {skillPathsProblem} from './skills.js';
 import {parseRange} from './versions.js';
 
 export const MANIFEST_FILE = 'yena.json';
@@ -21,15 +23,24 @@ export type Manifest = {
 	dependencies: Record<string, Dependency>;
 	credentials?: Record<string, CredentialAccess>;
 	export?: ModuleExportRules;
+	/** Python libraries at exact versions; the module runs them with `host.python`. */
+	python?: string[];
 	host?: string;
 	category?: ModuleCategory;
-	skill?: string;
+	/** The SKILL.md files that teach a model to use the module. */
+	skills?: string[];
+	/** Where the module leaves yena's guideline on purpose: the rule (src/pm/layout.ts) and why. `mod check` still names it. */
+	deviations?: Record<string, string>;
 };
+
+/** Every field yena reads. */
+export const MANIFEST_FIELDS: ReadonlySet<string> = new Set([
+	'name', 'version', 'description', 'runtime', 'entry', 'install', 'headless', 'ui', 'dependencies', 'credentials', 'export', 'python', 'host', 'category', 'skills', 'deviations',
+]);
 
 // A formal label for schemes and listings (the concept's module categories); it changes nothing at run time.
 export const MODULE_CATEGORIES = ['io', 'dev', 'calc', 'connector', 'storage', 'integration', 'ui', 'system'] as const;
 export type ModuleCategory = (typeof MODULE_CATEGORIES)[number];
-const SKILL_PATH = /^(?:[A-Za-z0-9._-]+\/)*SKILL\.md$/;
 
 const DEP_FIELDS = new Set(['source', 'version', 'optional']);
 export const MODULE_NAME = /^[a-z0-9][a-z0-9._-]*$/;
@@ -121,8 +132,19 @@ function validate(data: unknown): Manifest {
 	if (m.category !== undefined && !(MODULE_CATEGORIES as readonly unknown[]).includes(m.category)) {
 		fail(`"category" is one of ${MODULE_CATEGORIES.join(', ')}`);
 	}
-	if (m.skill !== undefined && (typeof m.skill !== 'string' || !SKILL_PATH.test(m.skill) || m.skill.split('/').some(s => s === '.' || s === '..'))) {
-		fail('"skill" is the relative path of a SKILL.md inside the module, e.g. "SKILL.md" or "skills/use/SKILL.md"');
+	if (m.skills !== undefined) {
+		const problem = skillPathsProblem(m.skills);
+		if (problem) fail(problem);
+	}
+	if (m.deviations !== undefined) {
+		const d = m.deviations;
+		if (typeof d !== 'object' || d === null || Array.isArray(d) || Object.values(d).some(why => typeof why !== 'string' || why.trim() === '')) {
+			fail('"deviations" must be an object { rule: "why the module differs" }');
+		}
+	}
+	if (m.python !== undefined) {
+		const problem = requirementsProblem(m.python);
+		if (problem) fail(problem);
 	}
 	if (m.host !== undefined && (typeof m.host !== 'string' || !parseRange(m.host))) {
 		fail('"host" must be a version range: "^x.y.z" or "x.y.z"');
@@ -140,8 +162,10 @@ function validate(data: unknown): Manifest {
 		dependencies: deps,
 		credentials: Object.fromEntries(kinds) as Record<string, CredentialAccess>,
 		...(exportRules && {export: exportRules}),
+		...(m.python !== undefined && {python: m.python as string[]}),
 		...(m.host !== undefined && {host: m.host as string}),
 		...(m.category !== undefined && {category: m.category as ModuleCategory}),
-		...(m.skill !== undefined && {skill: m.skill as string}),
+		...(m.skills !== undefined && {skills: m.skills as string[]}),
+		...(m.deviations !== undefined && {deviations: m.deviations as Record<string, string>}),
 	};
 }

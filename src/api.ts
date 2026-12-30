@@ -257,14 +257,22 @@ export type Logger = {
 	redact?(text: string): string;
 	level?(): LogThreshold;
 	onLevel?(listener: (level: LogThreshold) => void): () => void;
+	/**
+	 * Runs `run` in a trace: every record written in it, by any module, carries the same `trace` id. It stays in the trace
+	 * already open; `'new'` starts another, and an id goes on with that one (an event that came from outside, as from a process).
+	 */
+	trace?<T>(run: () => T, id?: string): T;
 };
 
 export type StartupAlert = {text: string; detail?: string};
 
+/** How to do one kind of task with a module's commands; `commands` are those it cannot do without. */
+export type ModuleSkill = {name: string; description: string; commands: string[]; file: string};
+
 export type BuildInfo = {
 	version: string;
-	// skill: the absolute path of the module's SKILL.md (manifest "skill"), present only when the file exists inside the module.
-	modules: {name: string; version: string; credentials?: Record<string, CredentialAccess>; category?: string; skill?: string}[];
+	// skills: the module's skills (manifest "skills") that are in order.
+	modules: {name: string; version: string; credentials?: Record<string, CredentialAccess>; category?: string; skills?: ModuleSkill[]}[];
 	root?: {mode: 'image' | 'dev'; path: string; workCopy?: string};
 };
 
@@ -276,7 +284,11 @@ export type RulesLayout = {root?: string; modules: ModuleDirs[]};
 
 export type ExportFilter = {denied(rel: string, isDir: boolean): Promise<boolean>; note?: string};
 
-export type RulesProvider = {exportFilter(target: ModuleDirs, part: 'data' | 'code'): Promise<ExportFilter | undefined>};
+export type RulesProvider = {
+	exportFilter(target: ModuleDirs, part: 'data' | 'code'): Promise<ExportFilter | undefined>;
+	/** The folders an assistant may write in now: the isolated projects. */
+	writable?(): Promise<readonly string[]>;
+};
 
 export type RulesHostAccess = {layout(): Promise<RulesLayout>};
 
@@ -433,8 +445,10 @@ export type PluginHost = {
 	server?: ModuleServer;
 	/** The calls this module's views make from a yena app (`call` frames); the last registration wins. */
 	registerUi?: (calls: UiCalls) => void;
+	/** Set for a module that asks for Python libraries (`python` in its yena.json): the interpreter that has them. */
+	python?: string;
 	/**
-	 * Called when the module is taken down for a reload (`mod reload`, dev mode): what it started outside the host's
+	 * Called when the module is taken down (`mod reload`, and an update or removal of the module): what it started outside the host's
 	 * own registries (timers, processes, sockets, process listeners, registrations in other modules) is undone here.
 	 * The host itself drops the module's commands, event subscriptions, server endpoints, view calls and providers.
 	 * Several may be given; they run last first.
@@ -477,6 +491,12 @@ export type ModuleServer = {
 };
 
 export type ModulePlugin = (host: PluginHost) => Command[] | Promise<Command[]>;
+
+/**
+ * The default export of `extend.ts` in the user's changes to a module (`mod changes`): gets the module's commands and
+ * gives back those yena is to have. `load` imports one of the module's files, e.g. `src/public.ts`.
+ */
+export type ModuleExtension = (commands: readonly Command[], host: PluginHost & {load: (file: string) => Promise<unknown>}) => Command[] | Promise<Command[]>;
 
 export type ModuleMain = (yena: Yena) => void | Promise<void>;
 

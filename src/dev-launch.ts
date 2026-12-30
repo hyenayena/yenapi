@@ -1,10 +1,12 @@
 import {spawn, type ChildProcess} from 'node:child_process';
-import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {readFile, rm} from 'node:fs/promises';
 import {constants} from 'node:os';
 import path from 'node:path';
 import type {DevFailure as PublicDevFailure} from './api.js';
+import {noted} from './log/index.js';
 import {terminalText} from './log/sanitize.js';
 import type {ModeState} from './mode.js';
+import {writeFileAtomic} from './kit/files.js';
 
 export const DEV_CHILD_ENV = 'YENA_DEV_CHILD';
 export const STABLE_ENV = 'YENA_STABLE';
@@ -39,11 +41,7 @@ export async function writeDevFailure(stateDir: string, failure: Omit<DevFailure
 		message: terminalText(failure.message, 4 * 1024),
 		...(failure.stack !== undefined && {stack: terminalText(failure.stack, 8 * 1024)}),
 	};
-	await mkdir(stateDir, {recursive: true});
-	const file = failureFile(stateDir);
-	const tmp = `${file}.${process.pid}.tmp`;
-	await writeFile(tmp, JSON.stringify(record, null, '\t') + '\n');
-	await rename(tmp, file);
+	await writeFileAtomic(failureFile(stateDir), JSON.stringify(record, null, '\t') + '\n', {mode: 0o644, dirMode: 0o755});
 }
 
 export async function readDevFailure(stateDir: string): Promise<DevFailure | undefined> {
@@ -129,7 +127,7 @@ export function runDevChild(opts: RunDevChildOptions): Promise<DevOutcome> {
 			}
 			const own = await readDevFailure(opts.stateDir);
 			if (!own || own.pid !== child.pid) {
-				await writeDevFailure(opts.stateDir, {devRoot: opts.devRoot, ...(child.pid !== undefined && {pid: child.pid}), name: 'DevStartFailed', message: reason}).catch(() => {});
+				await writeDevFailure(opts.stateDir, {devRoot: opts.devRoot, ...(child.pid !== undefined && {pid: child.pid}), name: 'DevStartFailed', message: reason}).catch(noted('dev failure not recorded', undefined, 'warn'));
 			}
 			settle({kind: 'failed', reason: own && own.pid === child.pid ? own.message : reason});
 		};
@@ -161,6 +159,7 @@ export function resetTerminal(stdin: NodeJS.ReadStream = process.stdin, stdout: 
 		try {
 			stdin.setRawMode(false);
 		} catch {
+			// quiet: the terminal is gone, so there is nothing to reset
 		}
 	}
 	if (stdout.isTTY) {

@@ -38,24 +38,29 @@ export function dh(priv: Uint8Array, pub: Uint8Array): Buffer {
 	return out;
 }
 
-// AESGCM in Noise: 32 zero bits, then the counter as a 64-bit big-endian number. (ChaChaPoly, as in doer, is not
-// in Bun's node:crypto, and the ui runs on Bun.)
-const nonce = (n: bigint): Buffer => {
+/** Noise's cipher names. The yena app's link uses AESGCM (Bun's node:crypto has no ChaChaPoly), yenadoer ChaChaPoly. */
+export type Cipher = 'AESGCM' | 'ChaChaPoly';
+
+const NODE_CIPHER = {AESGCM: 'aes-256-gcm', ChaChaPoly: 'chacha20-poly1305'} as const;
+
+// 32 zero bits, then the counter as a 64-bit number: big-endian for AESGCM, little-endian for ChaChaPoly.
+const nonce = (cipher: Cipher, n: bigint): Buffer => {
 	const b = Buffer.alloc(12);
-	b.writeBigUInt64BE(n, 4);
+	if (cipher === 'AESGCM') b.writeBigUInt64BE(n, 4);
+	else b.writeBigUInt64LE(n, 4);
 	return b;
 };
 
-export function encrypt(k: Uint8Array, n: bigint, ad: Uint8Array, plaintext: Uint8Array): Buffer {
-	const c = createCipheriv('aes-256-gcm', k, nonce(n), {authTagLength: TAG_LEN});
-	c.setAAD(ad);
+export function encrypt(cipher: Cipher, k: Uint8Array, n: bigint, ad: Uint8Array, plaintext: Uint8Array): Buffer {
+	const c = createCipheriv(NODE_CIPHER[cipher] as 'aes-256-gcm', k, nonce(cipher, n), {authTagLength: TAG_LEN});
+	c.setAAD(ad, {plaintextLength: plaintext.length});
 	return Buffer.concat([c.update(plaintext), c.final(), c.getAuthTag()]);
 }
 
-export function decrypt(k: Uint8Array, n: bigint, ad: Uint8Array, ciphertext: Uint8Array): Buffer {
+export function decrypt(cipher: Cipher, k: Uint8Array, n: bigint, ad: Uint8Array, ciphertext: Uint8Array): Buffer {
 	if (ciphertext.length < TAG_LEN) throw new NoiseError('decrypt failed');
-	const d = createDecipheriv('aes-256-gcm', k, nonce(n), {authTagLength: TAG_LEN});
-	d.setAAD(ad);
+	const d = createDecipheriv(NODE_CIPHER[cipher] as 'aes-256-gcm', k, nonce(cipher, n), {authTagLength: TAG_LEN});
+	d.setAAD(ad, {plaintextLength: ciphertext.length - TAG_LEN});
 	d.setAuthTag(ciphertext.subarray(ciphertext.length - TAG_LEN));
 	try {
 		return Buffer.concat([d.update(ciphertext.subarray(0, ciphertext.length - TAG_LEN)), d.final()]);

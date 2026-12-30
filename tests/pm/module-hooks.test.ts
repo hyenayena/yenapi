@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import type {ResolveHookContext, ResolveFnOutput} from 'node:module';
+import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {mapModulePath, resolveAcrossRoots, type ModuleMap} from '../../src/pm/module-hooks.js';
 
 const image = path.resolve('/img/modules');
@@ -90,4 +93,34 @@ test('bare imports from image modules and other errors are not retried', () => {
 		throw Object.assign(new Error(`bad ${s}`), {code: 'ERR_INVALID_PACKAGE_CONFIG'});
 	};
 	assert.throws(() => resolveAcrossRoots('react', ctx(path.join(overlay, 'claude/src/a.ts')), other, map), /bad react/);
+});
+
+test('a module in the overlay reaches the host kit and an image module, also in a process it starts', () => {
+	const host = fileURLToPath(new URL('../..', import.meta.url));
+	const dir = mkdtempSync(path.join(tmpdir(), 'yena-overlay-'));
+	try {
+		const put = (rel: string, text: string): string => {
+			const file = path.join(dir, rel);
+			mkdirSync(path.dirname(file), {recursive: true});
+			writeFileSync(file, text);
+			return file;
+		};
+		put('image/b/src/public.ts', 'export const b: string = "from b";\n');
+		put('data/modules/a/src/deps/host.ts', "export {moduleNodeArgs, maskKeys} from '../../../../src/kit.js';\n");
+		put('data/modules/a/src/child.ts', "import {maskKeys} from './deps/host.js';\nimport {b} from '../../b/src/public.js';\nconsole.log(`child ${b} ${typeof maskKeys}`);\n");
+		const entry = put(
+			'data/modules/a/src/index.ts',
+			"import {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\nimport {moduleNodeArgs} from './deps/host.js';\nconst r = spawnSync(process.execPath, [...moduleNodeArgs(), fileURLToPath(new URL('./child.ts', import.meta.url))], {encoding: 'utf8'});\nconsole.log(r.stdout + r.stderr);\n",
+		);
+		const winners = JSON.stringify([['a', path.join(dir, 'data/modules/a')], ['b', path.join(dir, 'image/b')]]);
+		const start = put('start.mts', `import {registerModuleHooks} from ${JSON.stringify(url(path.join(host, 'src/pm/module-hooks.ts')))};
+const [host, image, overlay, winners, entry] = process.argv.slice(2) as [string, string, string, string, string];
+registerModuleHooks({roots: [image, overlay], winners: new Map(JSON.parse(winners)), hostRoot: host, overlay});
+await import(entry);
+`);
+		const r = spawnSync(process.execPath, ['--import', 'tsx', start, host, path.join(dir, 'image'), path.join(dir, 'data/modules'), winners, url(entry)], {encoding: 'utf8', cwd: host});
+		assert.match(r.stdout, /child from b function/, r.stderr + r.stdout);
+	} finally {
+		rmSync(dir, {recursive: true, force: true});
+	}
 });

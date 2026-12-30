@@ -1,6 +1,7 @@
 import {createServer as nodeCreateServer, type IncomingMessage, type Server, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import type {Logger, ModuleServer, RequestHandler, ServerStatus, UpgradeHandler} from '../api.js';
+import {withTrace} from '../log/index.js';
 import {baseUrlOf, BIND, originFor, type ServerConfig} from './config.js';
 import {clientAddress, configureProxy, viaHttps} from './proxy.js';
 
@@ -68,13 +69,15 @@ export function createHostServer(options: HostServerOptions): HostServer {
 			if (!req.complete) req.destroy();
 			return;
 		}
-		Promise.resolve()
-			.then(() => current.handle(req, res))
-			.catch(err => {
+		void withTrace(async () => {
+			try {
+				await current.handle(req, res);
+			} catch (err) {
 				log.warn('request handler failed', {module: current.owner, err});
 				if (!res.headersSent) res.writeHead(500, {'Content-Length': '0', Connection: 'close'}).end();
 				else res.destroy();
-			});
+			}
+		}, 'new');
 	};
 
 	const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
@@ -84,7 +87,7 @@ export function createHostServer(options: HostServerOptions): HostServer {
 			return;
 		}
 		try {
-			target.handle(req, socket, head);
+			withTrace(() => target.handle(req, socket, head), 'new');
 		} catch (err) {
 			log.warn('upgrade failed', {module: target.owner, err});
 			socket.destroy();

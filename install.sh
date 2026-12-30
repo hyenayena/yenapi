@@ -370,8 +370,8 @@ summary() {
 	fi
 	say "  $cmd                    the status: the container, the service and its address"
 	say "  $cmd logs               the service's output"
-	say '  The terminal UI is the yena app, which connects to yenapi (in progress): sign in to Claude and import'
-	say '  data from there (see "Signing in" in the README).'
+	say '  The terminal UI is the yena app, which connects to yenapi (in progress): add the models you want and import'
+	say '  data from there (see "Models" in the README).'
 	if [ "$mode" = server ]; then
 		say ''
 		say 'On this server:'

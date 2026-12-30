@@ -2,7 +2,9 @@ import {readdir, readFile, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {MANIFEST_FILE, readManifest} from './manifest.js';
-import {install, modulesDir, root} from './manager.js';
+import {installPinned} from './manager.js';
+import {lockEntries} from './lock-root.js';
+import {modulesDir, root} from './folders.js';
 import {REQUIRED_MODULES} from './required.js';
 import {run, type Log} from './run.js';
 import {dependencyProblems, problemText} from './versions.js';
@@ -16,7 +18,7 @@ export const IMAGE_RECORD = 'yenapi-image.json';
 const LOCK_FILE = 'yenapi-modules.json';
 
 const subdirs = async (dir: string): Promise<string[]> =>
-	(await readdir(dir, {withFileTypes: true}).catch(() => []))
+	(await readdir(dir, {withFileTypes: true}).catch(() => /* quiet: the image build has no log; a missing folder has no modules */ []))
 		.filter(e => e.isDirectory() && !e.name.startsWith('.'))
 		.map(e => e.name)
 		.sort();
@@ -37,13 +39,13 @@ const moduleDirs = async (log?: Log): Promise<string[]> => {
 	return out;
 };
 
+/** Puts the modules yena cannot run without into the image; the others are installed into its data while it runs. */
 export async function bakeModules(log: Log): Promise<ImageRecord> {
 	if (process.env.YENA_DATA) throw new Error('bakeModules runs at image build time, without YENA_DATA');
 	const local = await moduleDirs(log);
-	await install([], log);
-	const missing = [];
-	for (const name of REQUIRED_MODULES) if (!(await exists(path.join(modulesDir, name)))) missing.push(name);
-	if (missing.length > 0) await install(missing, log);
+	const locked = await lockEntries();
+	const missing = REQUIRED_MODULES.filter(name => !local.includes(name));
+	if (missing.length > 0) await installPinned(missing.map(name => ({spec: locked[name]?.source ?? name, ...(locked[name]?.commit !== undefined && {commit: locked[name].commit})})), log);
 	for (const name of local) {
 		const dir = path.join(modulesDir, name);
 		const manifest = await readManifest(dir);

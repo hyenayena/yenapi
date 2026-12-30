@@ -12,6 +12,7 @@ export function installProcessHooks(logger: Logger): () => void {
 		try {
 			fn();
 		} catch {
+			// quiet: the log cannot report on itself
 		}
 	};
 

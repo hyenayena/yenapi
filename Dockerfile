@@ -1,16 +1,22 @@
-FROM node:24-alpine
-# git (+ ssh for git@ URLs) is used by `mod install` to download modules; bubblewrap and socat run the
-# chat's Bash in its sandbox (modules/claude src/chat/sandbox.ts); curl and GNU grep replace the BusyBox
-# applets, which lack downloads and grep -P / --include; python3 runs the chat's scripts and tools (packages go
-# into a venv under /tmp or a project: the image is read-only and Alpine's pip refuses system installs, PEP 668)
-RUN apk add --no-cache git openssh-client bash ripgrep bubblewrap socat curl grep python3 py3-pip tzdata gcompat
-# cargo (with rust) runs the Rust tests of modules (dev's cargo suites, e.g. modules/doer/host); release binaries are
-# built only by each module's own CI. Crates are fetched into ~/.cargo (the home is a tmpfs) on first use.
-RUN apk add --no-cache cargo
-# Python libraries for the chat's small dev scripts, installed from apk because pip cannot write to the system
-# Python (PEP 668); anything else still goes into a venv. jq and ruff are standalone binaries.
-RUN apk add --no-cache jq ruff py3-requests py3-yaml py3-rich py3-dateutil py3-jinja2 py3-tabulate py3-click \
-	py3-beautifulsoup4 py3-psutil py3-pexpect py3-wcwidth py3-tqdm py3-markdown py3-pygments py3-pytest
+# The image is yena itself: the host, core and rules. Every other module is installed into the data folder while yena runs
+# (mod install) and stays there when the image is replaced. One image serves every user: bin/start picks who yena runs as.
+# Ubuntu, not Alpine: libraries modules ask for come ready made for glibc (onnxruntime, for one, has nothing for musl), so a
+# module installs them while yena runs. node comes from its official image.
+FROM node:24-slim AS node
+FROM ubuntu:26.04 AS yena
+COPY --from=node /usr/local/bin/node /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+# git (+ ssh for git@ URLs) is used by `mod install` to download modules; bubblewrap and socat run the models' commands in
+# their sandbox; tini reaps what they leave behind; python3 with venv holds the libraries modules ask for (src/pm/python.ts).
+# The other packages are for the chat's small scripts: pip cannot write to the system Python (PEP 668).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+		git openssh-client ca-certificates curl ripgrep bubblewrap socat tini tzdata procps jq \
+		python3 python3-pip python3-venv python3-requests python3-yaml python3-rich python3-dateutil python3-jinja2 \
+		python3-tabulate python3-click python3-bs4 python3-psutil python3-pexpect python3-wcwidth python3-tqdm \
+		python3-markdown python3-pygments python3-pytest \
+	&& pip install --no-cache-dir --break-system-packages ruff==0.17.8 \
+	&& rm -rf /var/lib/apt/lists/*
 # GitHub's published host keys (docs.github.com, "GitHub's SSH key fingerprints"), so ssh to github.com is
 # verified on a fresh container without mounting the host's known_hosts. Rebuild the image if GitHub rotates them.
 RUN printf '%s\n' \
@@ -29,21 +35,28 @@ RUN git config --system --add safe.directory '/workplace/*'
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install
-# The host and the local module copies (see .dockerignore). The image's /app is read-only at runtime
-# (compose.yaml read_only); it changes only with ./yenapi build.
+# The host and the local copies of core and rules (see .dockerignore). Everything in /app is root's, and yena never runs
+# as root in it, so nothing it runs can change it.
 COPY . .
-# dist/ for ./yenapi start; then modules: install scripts of the local copies, locked modules missing from
-# the context fetched over https (no keys at build time), and the record of what went in (yenapi-image.json).
+# dist/, then core and rules: a local copy, or else the locked version over https (no keys at build time), and the record
+# of what went in (yenapi-image.json).
 RUN npm run build && node --import tsx src/pm/bake.ts
-# The user everything runs as (compose.yaml user): the one who runs ./yenapi, so files made in the projects are theirs.
-# ssh needs the uid in /etc/passwd, and the image is read-only at runtime, so it is made here; an image user with the
-# same uid (node, 1000) gives way. Last, so a build for another user reuses every layer above. 0 keeps root.
-ARG YENA_UID=0
-ARG YENA_GID=0
-RUN if [ "$YENA_UID" != 0 ]; then \
-		for u in $(awk -F: -v id="$YENA_UID" '$3 == id {print $1}' /etc/passwd); do deluser "$u"; done; \
-		group=$(awk -F: -v id="$YENA_GID" '$3 == id {print $1}' /etc/group); \
-		if [ -z "$group" ]; then addgroup -g "$YENA_GID" yenapi && group=yenapi; fi; \
-		adduser -D -H -h /home/yenapi -s /bin/sh -u "$YENA_UID" -G "$group" yenapi; \
-	fi
-CMD ["npm", "run", "dev"]
+# The user yena runs as is known only at the start, and ssh and git need it in /etc/passwd: the files are links into
+# /run/yena, which bin/start fills, so this works with a read-only image too.
+RUN mkdir -p /run/yena /data /workplace /stage /home/yenapi \
+	&& for f in passwd group; do mv /etc/$f /etc/$f.image && cp /etc/$f.image /run/yena/$f && ln -s /run/yena/$f /etc/$f; done \
+	&& ln -s /app/bin/console /usr/local/bin/yenapi
+ENV YENA_DATA=/data HOME=/home/yenapi
+EXPOSE 80
+ENTRYPOINT ["/usr/bin/tini", "--", "sh", "/app/bin/start"]
+
+# For work on yena from a checkout (compose.yaml): cargo runs the Rust tests of modules (dev's cargo suites, e.g.
+# modules/doer/host). Crates are fetched into ~/.cargo on first use.
+FROM yena AS dev
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+COPY --from=rust:1-slim /usr/local/rustup /usr/local/rustup
+COPY --from=rust:1-slim /usr/local/cargo/bin /usr/local/bin
+ENV RUSTUP_HOME=/usr/local/rustup
+
+# The one to publish: a plain docker build makes it.
+FROM yena

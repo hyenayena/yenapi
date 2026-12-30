@@ -1,6 +1,6 @@
 import type {Command, CommandContext, Logger} from '../api.js';
 import {usageError} from '../usage-error.js';
-import {encodeCode, linkUrlOf} from './protocol/code.js';
+import {linkCodes, linkUrlOf} from './protocol/code.js';
 import {fingerprint} from './protocol/fingerprint.js';
 import type {Pairings} from './pairing.js';
 import {DEVICE_NAME, type LinkStore} from './store.js';
@@ -65,7 +65,7 @@ export function createLinkCommand(deps: LinkCommandDeps): Command {
 				if (s.devices().some(d => d.name === name)) throw usageError(`A device named ${name} is already paired (link forget ${name} first, or pick another name)`);
 				const url = linkUrlOf(deps.baseUrl());
 				const p = deps.pairings.create(name);
-				const code = encodeCode({apiPub: s.serverKey().pub, psk: p.psk, id: p.id, expires: Math.floor(p.expires / 1000), url});
+				const code = linkCodes.encode({pub: s.serverKey().pub, psk: p.psk, id: p.id, expires: Math.floor(p.expires / 1000), url});
 				p.psk.fill(0);
 				deps.log.info('link pairing code made', {device: name});
 				ctx.print(`Pairing code for ${name} (works once, until ${new Date(p.expires).toISOString().slice(11, 16)} UTC):`);

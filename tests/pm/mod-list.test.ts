@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import type {CommandContext, StyledBlock} from '../../src/api.js';
-import type {ModuleStatus} from '../../src/pm/manager.js';
+import type {ModuleStatus} from '../../src/pm/installed.js';
 
 const home = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-modlist-')));
 process.env.YENA_HOME = home;
@@ -101,7 +101,7 @@ test('an active copy outside its dependency range is listed as not loaded with t
 		path.join(home, 'modules', 'needy', 'yena.json'),
 		JSON.stringify({name: 'needy', version: '1.0.0', dependencies: {core: {source: 'core', version: '^0.15.0'}}}),
 	);
-	const {list} = await import('../../src/pm/manager.js');
+	const {list} = await import('../../src/pm/installed.js');
 	const rows = await list();
 	const needy = rows.find(r => r.name === 'needy')!;
 	assert.equal(needy.state, 'incompatible');

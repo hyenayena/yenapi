@@ -112,7 +112,14 @@ async function calls(fx: Fixture): Promise<Call[]> {
 		.filter(Boolean)
 		.map(chunk => {
 			const lines = chunk.slice(0, -1).split('\n');
-			return {cwd: lines[0]!.replace(/^cwd=/, ''), args: lines.slice(1)};
+			const args = lines.slice(1);
+			// The container's own user is root (bin/start), so every exec names the user the service runs as.
+			if (args[0] === 'exec') {
+				assert.equal(args[1], '-u');
+				assert.match(args[2] ?? '', /^\d+:\d+$/);
+				args.splice(1, 2);
+			}
+			return {cwd: lines[0]!.replace(/^cwd=/, ''), args};
 		});
 }
 const withoutCatalog = async (fx: Fixture) => (await calls(fx)).filter(c => !c.args.includes('--catalog'));
@@ -533,10 +540,11 @@ test('bash completes command names after ./yenapi', {skip: !hasShell('bash')}, a
 });
 test('zsh registers the completion for yena and ./yenapi', {skip: !hasShell('zsh')}, async () => {
 	const fx = await makeFixture();
-	const probe = `eval "$(sh '${fx.dir}/yenapi' completion)"; print -r -- "$_comps[yenapi] $_comps[./yenapi] \${#_yenapi_described}"`;
+	// -u: where others may write to zsh's folders (GitHub's runners) compinit asks on a terminal, and there is none.
+	const probe = `autoload -Uz compinit && compinit -u -D; eval "$(sh '${fx.dir}/yenapi' completion)"; print -r -- "$_comps[yenapi] $_comps[./yenapi]"; [[ \${#_yenapi_described} -gt 0 && \${#_yenapi_described} -eq \${#\${(z)_yenapi_words}} ]]`;
 	const r = spawnSync('zsh', ['-fc', probe], {encoding: 'utf8'});
-	assert.equal(r.status, 0, r.stderr);
-	assert.equal(r.stdout.trim(), '_yenapi _yenapi 18');
+	assert.equal(r.stdout.trim(), '_yenapi _yenapi', r.stderr);
+	assert.equal(r.status, 0, 'every script command has a description');
 });
 const CONSOLE_EXEC = ['exec', ...STATUS_ENV];
 const TSX = ['node_modules/.bin/tsx', 'src/cli.ts', '--run', '--'];

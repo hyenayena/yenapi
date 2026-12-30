@@ -1,0 +1,39 @@
+# Checks one module inside yenapi, which it is built on. A module's own ci.yml calls it for the commit it runs on,
+# with yenapi and the module's dependencies at develop; yenapi's ci.yml calls it for every module's develop.
+name: module
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: The module to check; the calling repository when empty
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MODULE: ${{ inputs.module || github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hyenayena/yenapi
+          ref: ${{ inputs.module && github.sha || 'develop' }}
+      - if: ${{ !inputs.module }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: modules/${{ github.event.repository.name }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx scripts/ci-modules.ts "$MODULE"
+      - run: npm run typecheck
+        working-directory: modules/${{ env.MODULE }}
+      - run: npm test
+        working-directory: modules/${{ env.MODULE }}
+      - name: versions, rules and layout of the module and its dependencies
+        run: node --import tsx --test --test-name-pattern "installed module" tests/module-versions.test.ts tests/module-layout.test.ts

@@ -1,6 +1,7 @@
 import {readdir, stat} from 'node:fs/promises';
 import path from 'node:path';
 import type {ExportFilter, Logger, ModuleDataFile, ModuleDataLimits, ModuleDataRead} from '../api.js';
+import {noted} from '../log/index.js';
 import {MANIFEST_FILE} from './manifest.js';
 import {pathProblem, readRegularFile, sizeText} from './module-data.js';
 import {run} from './run.js';
@@ -28,7 +29,7 @@ async function exists(p: string) {
 type Counts = {secret: number; ignored: number; links: number; big: number; odd: number; unreadable: number; closed: number};
 
 async function countFiles(dir: string): Promise<number> {
-	const entries = await readdir(dir, {withFileTypes: true}).catch(() => []);
+	const entries = await readdir(dir, {withFileTypes: true}).catch(noted('folder not read', []));
 	let count = 0;
 	for (const entry of entries) count += entry.isDirectory() ? await countFiles(path.join(dir, entry.name)) : 1;
 	return count;
