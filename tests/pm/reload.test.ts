@@ -8,7 +8,7 @@ import {createEventBus} from '../../src/events.js';
 import type {Manifest} from '../../src/pm/manifest.js';
 import {createReloadState, importOrder, withDependents, withGeneration, type ModuleMap} from '../../src/pm/module-hooks.js';
 import {loadPluginSet, type LoadPluginsOptions} from '../../src/pm/plugins.js';
-import {createReloader, parseReloadArgs, withReload} from '../../src/pm/reload.js';
+import {createReloader, parseReloadArgs, type Reloaded, withReload} from '../../src/pm/reload.js';
 
 const noop: Logger = {error() {}, warn() {}, info() {}, debug() {}, addRedactor() {}, child: () => noop};
 
@@ -75,6 +75,7 @@ async function harness(sources: Record<string, string>, opts: {core?: string[]} 
 	};
 	const plugins = await loadPluginSet(options);
 	const swaps: {removed: string[]; added: string[]}[] = [];
+	const told: Reloaded[] = [];
 	let current = modules;
 	const reload = createReloader({
 		options,
@@ -86,11 +87,12 @@ async function harness(sources: Record<string, string>, opts: {core?: string[]} 
 		},
 		state: () => state,
 		swap: () => async (removed, added) => void swaps.push({removed: removed.map(c => c.name), added: added.map(c => c.name)}),
+		onReloaded: done => void told.push(done),
 		log: noop,
 	});
 	const lines: string[] = [];
 	const run = (...args: string[]) => reload(args, line => lines.push(line));
-	return {base, modules, plugins, swaps, lines, run, state, setModules: (m: typeof modules) => void (current = m)};
+	return {base, modules, plugins, swaps, told, lines, run, state, setModules: (m: typeof modules) => void (current = m)};
 }
 
 const counting = (name: string) => `
@@ -114,6 +116,7 @@ test('mod reload disposes the named modules, loads them again and swaps their co
 	assert.deepEqual(h.plugins.map(p => p.name), ['ra', 'rb']);
 	assert.equal(h.plugins[0]!.commands[0]!.description, '2');
 	assert.deepEqual(h.lines, ['Reloaded ra 1.0.0']);
+	assert.deepEqual(h.told, [{loaded: ['ra 1.0.0'], failed: []}], 'the chat hears of it once the new commands are in');
 });
 
 test('mod reload with no names reloads every module, and one that imports a reloaded module goes along', async () => {
@@ -141,6 +144,7 @@ test('a module that fails to load again is reported and stays out; a removed one
 	await assert.rejects(h.run('fa'), /fa did not load/);
 	assert.match(h.lines[0] ?? '', /Error: fa did not load: broken/);
 	assert.deepEqual(h.plugins.map(p => p.name), ['fb']);
+	assert.deepEqual(h.told, [{loaded: [], failed: [{name: 'fa', reason: 'broken'}]}]);
 	h.lines.length = 0;
 	h.setModules([]);
 	await h.run('fb');

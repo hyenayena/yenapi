@@ -100,12 +100,15 @@ export function createChatChannel(deps: ChatChannelDeps) {
 	const handlers: Record<string, ChannelHandler> = {'chat.open': open, chat: frame, 'chat.close': end};
 	return {
 		handlers,
-		/** A fresh session: the old tunnel ends; the ui opens a new one and gets the chat's snapshot. */
-		onFresh(session: LinkSession): void {
+		/**
+		 * A fresh session: the old tunnel ends; the ui opens a new one and gets the chat's snapshot. An app that was here
+		 * before (not `started`) is told also when no tunnel is known: this service began after it, and the app's is dead.
+		 */
+		onFresh(session: LinkSession, started: boolean): void {
 			const t = tunnels.get(session.device);
-			if (!t) return;
+			if (!t && started) return;
 			tunnels.delete(session.device);
-			t.socket.destroy();
+			t?.socket.destroy();
 			session.send({t: 'chat.closed', reason: 'a new link session'});
 		},
 		/** The secret scanner stopped a chat frame: the tunnel closes (a frame cut out would break the chat's stream). */

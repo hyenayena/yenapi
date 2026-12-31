@@ -26,7 +26,7 @@ import type {Live} from './pm/inspect.js';
 import {createModuleRegistry} from './pm/registry.js';
 import {resolveInside} from './pm/paths.js';
 import {loadPluginSet, pluginCandidates, type LoadPluginsOptions} from './pm/plugins.js';
-import {CHANGED_FLAG, createReloader, STRICT_FLAG, withReload} from './pm/reload.js';
+import {CHANGED_FLAG, createReloader, MODULES_RELOADED_TOPIC, STRICT_FLAG, withReload} from './pm/reload.js';
 import {setActivator} from './pm/activate.js';
 import {isRequiredModule} from './pm/required.js';
 import {run} from './pm/run.js';
@@ -252,7 +252,7 @@ const linkSessions = new LinkSessions({
 	onFresh: (session, _previous, started) => {
 		linkNotices.onFresh(session, started);
 		runChannel.onFresh(session);
-		chatChannel.onFresh(session);
+		chatChannel.onFresh(session, started);
 		termChannel.onFresh(session);
 	},
 });
@@ -427,6 +427,7 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 				const fresh = await buildInfo(now);
 				build.modules.splice(0, build.modules.length, ...fresh.modules);
 			},
+			onReloaded: done => events.emit(MODULES_RELOADED_TOPIC, done),
 			log: logger.child('reload'),
 		});
 		return runService(mod.default, yena, manifest, s => void (swap = s));

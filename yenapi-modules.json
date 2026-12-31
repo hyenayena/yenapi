@@ -7,8 +7,8 @@
 		},
 		"chat": {
 			"source": "chat",
-			"version": "0.7.71",
-			"commit": "53ba002eb3bb36039ce0afc813be970a0e5e7bd4"
+			"version": "0.7.72",
+			"commit": "8c953060efe550544125ff39a83482a0a9bd048b"
 		},
 		"core": {
 			"source": "core",
