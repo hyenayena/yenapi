@@ -17,7 +17,8 @@ export const reloadSubcommand: Subcommand = {
 		'Each module is taken down (its own dispose, then its commands, subscriptions, endpoints and providers) and its plugin runs again from the files as they are now.',
 		'A module that imports a reloaded one goes along (it would keep the old code otherwise), e.g. every model module with chat.',
 		'core is the console itself and is not reloaded: restart the service (./yenapi restart) for its changes.',
-		'A chat or a run of a reloaded module ends; the yena app reads the commands and views again after it.',
+		'A chat stays open: its session starts again, its assistant is told, and a turn that was cut off goes on. A run of a reloaded module ends.',
+		'The yena app reads the commands and views again after it.',
 		'mod install, mod update and mod remove do this by themselves.',
 	],
 	agent: 'confirm',
@@ -41,8 +42,14 @@ export type ReloaderDeps = {
 	swap: () => CommandSwap | undefined;
 	/** The modules as found now (the build info the plugins see). */
 	onModules?: (modules: Module[]) => Promise<void>;
+	/** The modules were taken down and loaded again, all of them or not. */
+	onReloaded?: (done: Reloaded) => void;
 	log: Logger;
 };
+
+/** What the reload did, told on the bus: a module that lost something with it (the chat its sessions) puts it back. */
+export const MODULES_RELOADED_TOPIC = 'yena.modules-reloaded';
+export type Reloaded = {loaded: string[]; failed: {name: string; reason: string}[]};
 
 /** Said by the installer, which also names modules that have no plugin or are gone. */
 export const CHANGED_FLAG = '--changed';
@@ -111,6 +118,7 @@ export function createReloader(deps: ReloaderDeps): (args: readonly string[], pr
 			const loaded: string[] = [];
 			const failed: string[] = [];
 			const reasons: string[] = [];
+			const why: Reloaded['failed'] = [];
 			const gone: string[] = [];
 			for (const name of order) {
 				const m = candidates.get(name);
@@ -137,6 +145,7 @@ export function createReloader(deps: ReloaderDeps): (args: readonly string[], pr
 					if (asked.includes(name) || live.has(name)) {
 						failed.push(name);
 						reasons.push(`${name} did not load: ${reason}`);
+						why.push({name, reason});
 					}
 					deps.log.warn('plugin reload failed', {module: name, err: error});
 					print(`Error: ${name} did not load: ${reason}`);
@@ -144,6 +153,7 @@ export function createReloader(deps: ReloaderDeps): (args: readonly string[], pr
 			}
 			deps.plugins.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 			await swap([], added);
+			deps.onReloaded?.({loaded: [...loaded], failed: why});
 
 			deps.log.info('modules reloaded', {asked, along, loaded: loaded.length, failed, gone, ms: Date.now() - started});
 			if (loaded.length > 0) print(`Reloaded ${list(loaded)}`);

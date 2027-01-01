@@ -77,9 +77,17 @@ test('the chat host closing the socket tells the ui; a new session or chat.close
 	assert.deepEqual(s.sent, [{t: 'chat.closed', reason: 'the chat host closed the connection'}]);
 	s.ch.handlers['chat.open']!({t: 'chat.open'}, s.session);
 	await until(() => s.conns.length === 2);
-	s.ch.onFresh(s.session);
+	s.ch.onFresh(s.session, false);
 	assert.deepEqual(s.sent.at(-1), {t: 'chat.closed', reason: 'a new link session'});
 	await until(() => s.conns[1]!.destroyed || s.conns[1]!.readableEnded);
+});
+
+test('after a new start of the service an app that was here before is told that its tunnel is gone; one that just began is not', async () => {
+	const s = await setup();
+	s.ch.onFresh(s.session, true);
+	assert.deepEqual(s.sent, []);
+	s.ch.onFresh(s.session, false);
+	assert.deepEqual(s.sent, [{t: 'chat.closed', reason: 'a new link session'}]);
 });
 
 test('a newline inside a frame or a stray key is a protocol error', async () => {

@@ -30,6 +30,12 @@ test('notices reach every app; alerts only an app that has just started', () => 
 	n.onFresh(c.s, true);
 	assert.deepEqual(c.sent, [{t: 'notice', text: 'yenapi 1.2 is out', alert: true}]);
 	assert.equal(noticeOf({text: 'x'.repeat(400)})?.text.length, 300);
+	const asked = createNotices({sessions: () => [], log: noopLog});
+	asked.setAsk(add => [{text: 'Plans waits', needs: true}, 'nothing'].forEach(add));
+	const d = fakeSession('desk');
+	asked.onFresh(d.s, false);
+	asked.onFresh(d.s, true);
+	assert.deepEqual(d.sent, [{t: 'notice', text: 'Plans waits', needs: true, alert: true}], 'modules add theirs when an app starts');
 });
 
 test('the catalogue marks the commands a window starts, never the service\'s', () => {
