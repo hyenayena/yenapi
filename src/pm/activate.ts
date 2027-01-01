@@ -28,7 +28,7 @@ export async function activate(names: readonly string[], log: Log, strict = fals
 	} catch (err) {
 		if ((err as {kind?: unknown}).kind !== 'restart') throw err;
 		hostLog().info('modules need a restart', {names, reason: (err as Error).message});
-		// After a restart there is no way back by itself, so the new modules have to start apart first.
+		// Cheaper than a restart that has to go back (pending.ts): the new modules have to start apart first.
 		await activator.check(names);
 		return 'restart';
 	}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readdir, readFile, realpath, writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ const home = await realpath(await mkdtemp(path.join(tmpdir(), 'yena-activate-'))
 process.env.YENA_HOME = home;
 process.env.YENA_DATA = path.join(home, 'data');
 const {install, remove} = await import('../../src/pm/manager.js');
+const {confirmPending, pauseTrial, startPending} = await import('../../src/pm/pending.js');
 const {needsRestart, setActivator} = await import('../../src/pm/activate.js');
 
 const overlay = path.join(home, 'data', 'host', 'modules');
@@ -78,6 +79,44 @@ test('a module that needs a restart starts apart first; the service restarts onl
 	await assert.rejects(install([await source('deep', '2.0.0')], log), /did not start/);
 	assert.ok(!calls.includes('restart'));
 	assert.equal(await versionOf('deep'), '1.0.0');
+});
+
+const backups = async () => (await readdir(overlay)).filter(n => n.startsWith('.backup-'));
+
+test('a service that ends with the new modules goes back to the ones before at its next start', async () => {
+	await confirmPending();
+	service();
+	await install([await source('root', '1.0.0')], log);
+	service({restart: true});
+	await install([await source('root', '2.0.0')], log);
+	assert.equal((await backups()).length, 1, 'the old copy is kept over the restart');
+	assert.deepEqual(await startPending(), {watch: true, back: []});
+	pauseTrial();
+	assert.equal((await startPending()).watch, true, 'a stop that was asked for is no failure');
+	await install([await source('root', '3.0.0')], log);
+	assert.equal((await startPending()).watch, true);
+	const {watch, back} = await startPending();
+	assert.equal(watch, false);
+	assert.deepEqual(back.map(m => `${m.name} ${m.version}`), ['root 3.0.0']);
+	assert.equal(await versionOf('root'), '1.0.0', 'the one that ran last, not the untried one between');
+	assert.equal(await locked('root'), '1.0.0');
+	assert.deepEqual(await backups(), []);
+	assert.deepEqual(await startPending(), {watch: false, back: []});
+});
+
+test('a first install that the service did not run with goes away; a confirmed one stays', async () => {
+	service({restart: true});
+	await install([await source('fresh', '1.0.0')], log);
+	await startPending();
+	await startPending();
+	assert.ok(!existsSync(path.join(overlay, 'fresh')));
+	assert.equal(await locked('fresh'), undefined);
+	await install([await source('root', '2.0.0')], log);
+	await startPending();
+	await confirmPending();
+	assert.deepEqual(await backups(), []);
+	assert.deepEqual(await startPending(), {watch: false, back: []});
+	assert.equal(await versionOf('root'), '2.0.0');
 });
 
 test('without a service only the files change', async () => {

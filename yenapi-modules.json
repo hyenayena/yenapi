@@ -7,28 +7,28 @@
 		},
 		"chat": {
 			"source": "chat",
-			"version": "0.7.74",
-			"commit": "3b213d3afaf7884995f76543438975e212686214"
+			"version": "0.7.77",
+			"commit": "df82548af76a97cb64d4efa3a9f2e62346285afb"
 		},
 		"core": {
 			"source": "core",
-			"version": "0.23.47",
-			"commit": "355cefc723fb80179e8abfaf6972dc90430ef8d1"
+			"version": "0.23.49",
+			"commit": "a0f5b04be445c3630f181d004b95956cdbe416a3"
 		},
 		"md": {
 			"source": "md",
-			"version": "0.1.6",
-			"commit": "e79caf476581c0d0b21f80caeed941270543a152"
+			"version": "0.1.7",
+			"commit": "7d280d0eda47be67be505721cdf3b09f9fce8b2b"
 		},
 		"project": {
 			"source": "project",
-			"version": "0.4.13",
-			"commit": "25f65682269d713a35b1b8177c5e29882506ca86"
+			"version": "0.4.14",
+			"commit": "c91576258b88b5dac8af32a52201982b4090a306"
 		},
 		"rules": {
 			"source": "rules",
-			"version": "0.2.6",
-			"commit": "59111157063826afb800716af35e56200e72e67e"
+			"version": "0.2.7",
+			"commit": "57c6a87682873fee5fc2f288b259a2bb1c912da8"
 		}
 	}
 }

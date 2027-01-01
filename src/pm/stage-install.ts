@@ -9,9 +9,16 @@ import {compareVersions, type Copy, pickCopy} from './overlay.js';
 import {activate, type Activated, activateOld, restartFor} from './activate.js';
 import {type Log, run} from './run.js';
 import {parseSource, type Source} from './source.js';
+import {keepForRestart} from './pending.js';
 import {exists, inside, installDir, modulesDir, overlayDir, pmLog, root} from './folders.js';
 import {imageLock, installLockPath, type Lock, readLock, writeLock} from './locks.js';
 import {readCopies, type ResolvedModule, resolveModules} from './installed.js';
+
+/** The folder a module was installed from, when it is not there any more (a stage, a clone in /tmp). */
+export async function goneFolder(source: string): Promise<string | undefined> {
+	const src = parseSource(source, root);
+	return src.kind === 'path' && !(await exists(src.path)) ? src.path : undefined;
+}
 
 /** An install in two steps: everything is fetched and checked beside the modules, then put in place at once. */
 export async function fetchSource(src: Source, dest: string, log: Log, account?: string): Promise<string | undefined> {
@@ -101,7 +108,8 @@ export async function stageOne(spec: string, s: Session, {pinCommit, account, cu
 		if ((d.optional && !installed) || s.seen.has(dep) || s.staged.has(dep)) continue;
 		if (installed && satisfies(installed.version, d.range)) continue;
 		trace.info('staging dependency', {module: manifest.name, dependency: dep, present: installed !== undefined});
-		const entry = lockEntry(s, dep);
+		const locked = lockEntry(s, dep);
+		const entry = locked && (await goneFolder(locked.source)) ? undefined : locked;
 		const staged = installed
 			? await stageOne(entry?.source ?? d.source, s, {account: entry?.account ?? account})
 			: await stageOne(d.source, s, {pinCommit: entry?.commit, account: entry?.account ?? account});
@@ -258,6 +266,15 @@ export async function applyStaged(s: Session, {after, exec = run}: ApplyOptions 
 		throw error;
 	}
 
+	if (active === 'restart') {
+		const kept = keepForRestart(
+			swapped.map(rec => {
+				const entry = s.lock.modules[rec.name];
+				return {name: rec.name, version: s.staged.get(rec.name)!.manifest.version, ...(rec.moved && {backup: rec.backup}), ...(entry && {entry})};
+			}),
+		);
+		s.backups = s.backups.filter(b => !kept.has(b));
+	}
 	for (const st of staged) {
 		if (st.carried) delete s.lock.modules[st.name];
 		else s.lock.modules[st.name] = {source: st.spec, version: st.manifest.version, commit: st.commit, ...(st.account !== undefined && {account: st.account})};
@@ -269,7 +286,10 @@ export async function applyStaged(s: Session, {after, exec = run}: ApplyOptions 
 		s.log(`✓ ${st.name}@${st.manifest.version}`);
 		await warnIfShadowed(st.manifest, s.log);
 	}
-	if (active === 'restart') await restartFor(names, s.log);
+	if (active === 'restart') {
+		s.log('If the service does not run with the new versions, it goes back to the ones before by itself; mod list shows which run.');
+		await restartFor(names, s.log);
+	}
 }
 
 export async function warnIfShadowed(manifest: Manifest, log: Log) {

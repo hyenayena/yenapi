@@ -28,6 +28,7 @@ import {resolveInside} from './pm/paths.js';
 import {loadPluginSet, pluginCandidates, type LoadPluginsOptions} from './pm/plugins.js';
 import {CHANGED_FLAG, createReloader, MODULES_RELOADED_TOPIC, STRICT_FLAG, withReload} from './pm/reload.js';
 import {setActivator} from './pm/activate.js';
+import {confirmPending, pauseTrial, type PendingModule, startPending} from './pm/pending.js';
 import {isRequiredModule} from './pm/required.js';
 import {run} from './pm/run.js';
 import {missingCommands, readModuleSkills} from './pm/skills.js';
@@ -50,12 +51,17 @@ import {LinkStore} from './link/store.js';
 import {readServerConfig} from './server/config.js';
 import {clientAddress} from './server/proxy.js';
 import {createHostServer} from './server/server.js';
+import {createRestartCommand} from './restart-command.js';
 import {createUpdateCommand} from './update-command.js';
 import {NOTICE_TOPIC, startUpdateCheck} from './updates.js';
 
 const CORE = 'core';
 // The status bin/serve starts the service again on at once (the same as a reload).
 const RESTART_STATUS = 75;
+// How long the service has to run with modules that came in with a restart before the ones before them are dropped.
+const TRIAL_MS = Number(process.env.YENA_TRIAL_MS) > 0 ? Number(process.env.YENA_TRIAL_MS) : 20_000;
+// A start with them that takes longer hangs (python libraries were installed when they were checked).
+const TRIAL_START_MS = 5 * 60_000;
 
 register();
 
@@ -216,7 +222,18 @@ const hostCommands = [
 		checkouts: () => checkoutsNow,
 		log: logger.child('updates'),
 	}),
-	await createModeCommand({stateDir, codeRoot: root, writable: logOptions.writable, extraSettings: () => [logLevelSetting(logOptions)]}),
+	createRestartCommand({
+		// The launcher of a dev run falls back to the image, and a broken checkout must not keep yena from leaving it.
+		check: () => (isDevChild(process.env) ? Promise.resolve() : checkApart([])),
+		restart: async () => restartService(),
+	}),
+	await createModeCommand({
+		stateDir,
+		codeRoot: root,
+		writable: logOptions.writable,
+		modules: async () => loadableModules((await resolveModules()).modules).modules.map(m => ({name: m.manifest.name, version: m.manifest.version})),
+		extraSettings: () => [logLevelSetting(logOptions)],
+	}),
 	createLogCommand(logOptions),
 ];
 // The web server every module endpoint and the ui link share; it listens only in the service.
@@ -293,7 +310,7 @@ async function markReady() {
 const devRoot = devLaunchTarget(process.env, root, await readMode(stateDir));
 if (devRoot !== undefined) {
 	logger.info('dev start', {devRoot});
-	const outcome = await runDevChild({devRoot, args: argv, env: process.env, stateDir});
+	const outcome = await runDevChild({devRoot, args: argv, env: process.env, stateDir, ...(serveMode && {restartStatus: RESTART_STATUS})});
 	if (outcome.kind === 'done') {
 		logger.info('dev run ended', {code: outcome.code});
 		process.exit(outcome.code);
@@ -321,9 +338,35 @@ async function main() {
 	if (!oneShot && !serveMode) {
 		throw Object.assign(new Error('yenapi has no window: it runs as the service (--serve) or runs one console line (--run <words>, --catalog). The terminal UI is the yena app.'), {exitCode: 2});
 	}
+	if (serveMode) await startTrial();
 	const modules = await ensureCore(logger);
 	const {dir, manifest} = findCore(modules) as ResolvedModule;
 	return runHeadless(dir, manifest, modules);
+}
+
+let wentBack: PendingModule[] = [];
+let trial: NodeJS.Timeout | undefined;
+async function startTrial(): Promise<void> {
+	const {watch, back} = await startPending();
+	wentBack = back;
+	if (back.length > 0) console.error(`Warning: the service did not run with ${back.map(m => `${m.name} ${m.version}`).join(', ')}; the versions before are back`);
+	if (!watch) return;
+	process.once('exit', code => {
+		if (trial && (code === 0 || code === RESTART_STATUS)) pauseTrial();
+	});
+	trial = setTimeout(() => {
+		logger.error('the service did not start in time with the new modules', {ms: TRIAL_START_MS});
+		process.exit(1);
+	}, TRIAL_START_MS);
+}
+
+function trialRuns(): void {
+	if (!trial) return;
+	clearTimeout(trial);
+	trial = setTimeout(() => {
+		trial = undefined;
+		confirmPending().catch(noted('the modules before the restart were not dropped', undefined, 'warn'));
+	}, TRIAL_MS);
 }
 
 async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedModule[]) {
@@ -407,6 +450,10 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 			logger.info('updates offered', {text: updates.text});
 			linkNotices.setAlerts([updates]);
 		}
+		if (wentBack.length > 0) {
+			const text = `yena did not run with ${wentBack.map(m => `${m.name} ${m.version}`).join(', ')}, so the versions before are back`;
+			linkNotices.setAlerts([{text, detail: 'log problems shows what failed'}, ...(updates ? [updates] : [])]);
+		}
 		let swap: CommandSwap | undefined;
 		reloadHere = createReloader({
 			options: pluginOptions,
@@ -433,6 +480,8 @@ async function runHeadless(dir: string, manifest: Manifest, modules: ResolvedMod
 		return runService(mod.default, yena, manifest, s => void (swap = s));
 	}
 	await markReady();
+	// Before a restart onto a new core: its service part has to start too. No commands, so nothing of the modules runs twice.
+	if (catalogMode && mustLoad.has(CORE)) await mod.default({...yena, commands: []}, {args: [], serve: {listen() {}, lines() {}, catalog() {}, swap() {}}});
 	try {
 		await mod.default(yena, catalogMode ? {args: [], catalog: true} : {args: runArgs});
 	} catch (error) {
@@ -479,6 +528,7 @@ async function runService(main: HeadlessMain, yena: Parameters<HeadlessMain>[0],
 	// A fresh image: only what yena itself needs is there.
 	if (yena.build?.modules.every(m => isRequiredModule(m.name))) console.error('No modules yet. Add the ones yena offers for a start: yenapi mod install. Then the models you want: yenapi mod install claude, gemini or grok, one or several');
 	await markReady();
+	trialRuns();
 	const stop = () => {
 		log.info('service stopping');
 		hostServer.stop();

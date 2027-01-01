@@ -2,6 +2,9 @@ import {readFile, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {writeFileAtomic} from './kit/files.js';
 import {noted} from './log/index.js';
+import {compareVersions} from './pm/overlay.js';
+import {readCopies} from './pm/installed.js';
+import {loadableModules} from './pm/versions.js';
 
 export type RootMode = 'image' | 'dev';
 
@@ -40,6 +43,24 @@ export async function checkDevRoot(dir: string): Promise<void> {
 		if (!st || st.isDirectory() !== isDir) missing.push(rel);
 	}
 	if (missing.length > 0) throw new Error(`${dir} cannot run yena: missing ${missing.join(', ')}`);
+}
+
+export type Running = {name: string; version: string};
+
+/** What starting from this checkout would take away: modules that run now and would not load, and older versions. */
+export async function compareDevRoot(dir: string, running: readonly Running[]): Promise<{lost: string[]; older: string[]}> {
+	const copies = await readCopies(path.join(dir, 'modules'), 'image');
+	const {modules, refused} = loadableModules([...copies.values()]);
+	const have = new Map(modules.map(m => [m.manifest.name, m.manifest.version]));
+	const why = new Map(refused.map(r => [r.name, r.reasons.join(', ')]));
+	const lost: string[] = [];
+	const older: string[] = [];
+	for (const {name, version} of running) {
+		const own = have.get(name);
+		if (own === undefined) lost.push(why.has(name) ? `${name} (${why.get(name)})` : `${name} (not in its modules/)`);
+		else if (compareVersions(own, version) < 0) older.push(`${name} ${own} (runs ${version})`);
+	}
+	return {lost, older};
 }
 
 export function runningMode(codeRoot: string, state: ModeState): RootMode {
