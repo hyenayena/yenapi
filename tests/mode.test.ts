@@ -59,13 +59,13 @@ test('mode dev validates, saves and says it takes effect on the next start; it p
 	const cmd = await createModeCommand({stateDir: state, codeRoot: '/app', writable: true});
 	const out = ctx();
 	await cmd.run(['dev', dev], out.ctx);
-	assert.deepEqual(out.lines, [`Start from: dev (${dev}). Takes effect on the next start.`]);
+	assert.deepEqual(out.lines, [`Start from: dev (${dev}). Takes effect on the next start (restart).`]);
 	assert.deepEqual(JSON.parse(await readFile(path.join(state, 'mode.json'), 'utf8')), {mode: 'dev', devRoot: dev});
 
 	const again = await createModeCommand({stateDir: state, codeRoot: '/app', writable: true});
 	const shown = ctx();
 	await again.run([], shown.ctx);
-	assert.deepEqual(shown.lines, [`Start from: dev (${dev})`, 'Running now: image (/app)', 'Takes effect on the next start.']);
+	assert.deepEqual(shown.lines, [`Start from: dev (${dev})`, 'Running now: image (/app)', 'Takes effect on the next start (restart).']);
 });
 
 test('mode dev refuses a root that cannot start and keeps the old state', async () => {
@@ -74,6 +74,29 @@ test('mode dev refuses a root that cannot start and keeps the old state', async 
 	const empty = await temp('yena-devroot-');
 	await assert.rejects(async () => cmd.run(['dev', empty], ctx().ctx), /cannot run yena/);
 	assert.equal((await readMode(state)).mode, 'image');
+});
+
+test('mode dev refuses a working copy without a module that runs now, and names the older ones', async () => {
+	const state = await temp('yena-mode-');
+	const dev = await devRoot();
+	const has = async (name: string, version: string, dependencies = {}) => {
+		await mkdir(path.join(dev, 'modules', name), {recursive: true});
+		await writeFile(path.join(dev, 'modules', name, 'yena.json'), JSON.stringify({name, version, dependencies}));
+	};
+	await has('core', '1.0.0');
+	await has('claude', '1.0.0', {chat: {source: 'chat', version: '^1.0.0'}});
+	const running = ['core', 'chat', 'claude'].map(name => ({name, version: '1.2.0'}));
+	const cmd = await createModeCommand({stateDir: state, codeRoot: '/app', writable: true, modules: async () => running});
+	await assert.rejects(async () => cmd.run(['dev', dev], ctx().ctx), /chat \(not in its modules\/\)\n {2}claude \(claude needs chat[^]*--without/);
+	await assert.rejects(async () => cmd.settings!.settings[0]!.set('dev'), /missing|without modules/);
+	assert.equal((await readMode(state)).mode, 'image');
+	const out = ctx();
+	await cmd.run(['dev', dev, '--without'], out.ctx);
+	assert.equal(out.lines[0], 'Older there than what runs now: core 1.0.0 (runs 1.2.0)');
+	assert.equal((await readMode(state)).mode, 'dev');
+	await has('chat', '1.2.0');
+	await cmd.run(['dev', dev], ctx().ctx);
+	await assert.rejects(async () => cmd.run(['dev', '--nope'], ctx().ctx), /Usage/);
 });
 
 test('without YENA_DATA the mode cannot be saved', async () => {
@@ -89,13 +112,13 @@ test('the settings tab reads and saves the same state, and tells the running mod
 	const setting = cmd.settings!.settings[0]!;
 	assert.equal(cmd.settings!.title, 'Yena');
 	assert.equal(await setting.get(), 'image');
-	assert.match(setting.description ?? '', new RegExp(`next start\\. Running now: dev, ${dev}`));
+	assert.match(setting.description ?? '', new RegExp(`next start \\(restart\\)\\. Running now: dev, ${dev}`));
 	await setting.set('dev');
 	assert.equal(await cmd.settings!.settings[0]!.get(), 'dev');
 	assert.equal((await readMode(state)).mode, 'dev');
 	const done = ctx();
 	await cmd.run(['image'], done.ctx);
-	assert.deepEqual(done.lines, ['Start from: image. Takes effect on the next start.']);
+	assert.deepEqual(done.lines, ['Start from: image. Takes effect on the next start (restart).']);
 });
 
 test('agent policy: show is safe, switching asks', async () => {

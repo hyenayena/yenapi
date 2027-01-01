@@ -12,6 +12,9 @@ export const DEV_CHILD_ENV = 'YENA_DEV_CHILD';
 export const STABLE_ENV = 'YENA_STABLE';
 const READY_MS_ENV = 'YENA_DEV_READY_MS';
 const DEFAULT_READY_MS = 60_000;
+/** A service that ends this soon after its start did not run: the image takes over. */
+const RAN_MS_ENV = 'YENA_DEV_RAN_MS';
+const DEFAULT_RAN_MS = 60_000;
 const FAILURE_FILE = 'dev-failure.json';
 
 export const isDevChild = (env: NodeJS.ProcessEnv): boolean => env[DEV_CHILD_ENV] === '1';
@@ -82,6 +85,8 @@ export type RunDevChildOptions = {
 	args: string[];
 	env: NodeJS.ProcessEnv;
 	stateDir: string;
+	/** The service, with the status of a restart it asked for. */
+	restartStatus?: number;
 	spawnChild?: typeof spawn;
 };
 
@@ -93,6 +98,7 @@ const describeEnd = (code: number | null, signal: NodeJS.Signals | null): string
 
 export function runDevChild(opts: RunDevChildOptions): Promise<DevOutcome> {
 	const readyMs = Number(opts.env[READY_MS_ENV]) > 0 ? Number(opts.env[READY_MS_ENV]) : DEFAULT_READY_MS;
+	const ranMs = Number(opts.env[RAN_MS_ENV]) > 0 ? Number(opts.env[RAN_MS_ENV]) : DEFAULT_RAN_MS;
 	const child: ChildProcess = (opts.spawnChild ?? spawn)(process.execPath, ['--import', 'tsx', path.join(opts.devRoot, 'src', 'cli.ts'), ...opts.args], {
 		cwd: opts.devRoot,
 		env: {...opts.env, YENA_HOME: opts.devRoot, [DEV_CHILD_ENV]: '1'},
@@ -101,6 +107,7 @@ export function runDevChild(opts: RunDevChildOptions): Promise<DevOutcome> {
 
 	return new Promise(resolve => {
 		let ready = false;
+		let readyAt = 0;
 		let settled = false;
 		let failing = false;
 		let stopping: NodeJS.Signals | undefined;
@@ -141,12 +148,16 @@ export function runDevChild(opts: RunDevChildOptions): Promise<DevOutcome> {
 		child.on('message', message => {
 			if ((message as {type?: unknown})?.type !== 'ready' || ready) return;
 			ready = true;
+			readyAt = Date.now();
 			clearTimeout(timer);
 			if (child.connected) child.disconnect();
 		});
 		child.once('error', error => void fail(`could not start: ${error.message}`));
 		child.once('exit', (code, signal) => {
-			if (ready) settle({kind: 'done', code: statusOf(code, signal)});
+			const ran = Date.now() - readyAt;
+			const crashed = opts.restartStatus !== undefined && !stopping && code !== 0 && code !== opts.restartStatus && ran < ranMs;
+			if (ready && crashed) void fail(`${signal ? `ended by ${signal}` : `exited with code ${code}`}, ${Math.ceil(ran / 1000)} s after its start; the log has the error`);
+			else if (ready) settle({kind: 'done', code: statusOf(code, signal)});
 			else if (!settled) void fail(describeEnd(code, signal));
 		});
 	});

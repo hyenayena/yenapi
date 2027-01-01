@@ -14,7 +14,7 @@ import {officialModuleName} from './source.js';
 import {exists, installDir, modulesDir, overlayDir, pmLog} from './folders.js';
 import {installLockPath, readLock, writeLock} from './locks.js';
 import {installedModules, type ResolvedModule} from './installed.js';
-import {applyStaged, hasRuntimeDependencies, lockEntry, plannedVersions, refusalParts, RefusedInstall, type Session, type StagedModules, stageOne, withSession} from './stage-install.js';
+import {applyStaged, hasRuntimeDependencies, lockEntry, plannedVersions, refusalParts, RefusedInstall, goneFolder, type Session, type StagedModules, stageOne, withSession} from './stage-install.js';
 
 export type InstallOptions = {account?: string};
 
@@ -37,6 +37,11 @@ export async function install(specs: string[], log: Log, {account}: InstallOptio
 		const offered = Object.entries(s.image.modules).filter(([name]) => !s.lock.modules[name] && !s.resolved.some(m => m.manifest.name === name));
 		for (const [name, entry] of [...offered, ...Object.entries(s.lock.modules)]) {
 			if (s.seen.has(name) || (await exists(path.join(installDir, name)))) continue;
+			const folder = await goneFolder(entry.source);
+			if (folder !== undefined) {
+				log(`! ${stays(name, folder)}`);
+				continue;
+			}
 			await stageOne(entry.source, s, {pinCommit: entry.commit, account: entry.account});
 		}
 		const have = new Set(s.resolved.map(m => m.manifest.name));
@@ -170,6 +175,11 @@ export async function alignPinned(
 const declaredSource = (resolved: readonly ResolvedModule[], name: string): string =>
 	resolved.map(m => m.manifest.dependencies[name]?.source).find(source => source !== undefined) ?? name;
 
+const stays = (name: string, folder: string): string => {
+	const text = `${name} was installed from ${folder}, which is gone`;
+	return `${text}; give it a new source: mod install <source>${officialModuleName(name) ? ` (mod install ${name} takes the official one, if there is one)` : ''}`;
+};
+
 export async function update(names: string[], log: Log) {
 	await withSession(log, async s => {
 		const known = {...s.image.modules, ...s.lock.modules};
@@ -178,14 +188,22 @@ export async function update(names: string[], log: Log) {
 		pmLog().info('update started', {specs: targets.length});
 		if (targets.length === 0) return log('No modules installed');
 
+		const gone: string[] = [];
 		for (const name of targets) {
 			const entry = known[name] ?? (inUse.has(name) ? {source: declaredSource(s.resolved, name)} : undefined);
 			if (!entry) throw new Error(`Module "${name}" is not installed`);
 			if (s.seen.has(name)) continue;
 			const origin = inUse.get(name);
 			const current = origin === undefined ? undefined : (origin === 'overlay' || overlayDir === undefined ? s.lock : s.image).modules[name]?.commit;
+			const folder = await goneFolder(entry.source);
+			if (folder !== undefined) {
+				gone.push(stays(name, folder));
+				log(`! Skipped: ${gone.at(-1)}`);
+				continue;
+			}
 			await stageOne(entry.source, s, {account: entry.account, ...(current !== undefined && {current})});
 		}
+		if (names.length > 0 && gone.length === targets.length) throw new Error(gone.join('\n'));
 		await applyStaged(s);
 		pmLog().info('update finished', {specs: targets.length});
 	});

@@ -111,6 +111,23 @@ test('update of an image module: unchanged commit installs nothing, a new one la
 	assert.equal(JSON.parse(await readFile(overlayLock, 'utf8')).modules.tool.version, '1.1.0');
 });
 
+test('a module whose source folder is gone is skipped; alone it is an error that tells the way out', async () => {
+	const gone = await source('stray', '1.0.0');
+	await install([gone], log);
+	execFileSync('rm', ['-rf', gone]);
+	gitRepo('tool', '1.2.0');
+	out.length = 0;
+	await update(['stray', 'tool'], log);
+	assert.ok(out.some(l => /^! Skipped: stray was installed from .*stray-1\.0\.0, which is gone; give it a new source: mod install <source>/.test(l)), out.join('\n'));
+	assert.equal((await origins()).tool, 'overlay@1.2.0');
+	assert.equal((await origins()).stray, 'overlay@1.0.0');
+	await assert.rejects(update(['stray'], log), /which is gone; give it a new source/);
+	execFileSync('rm', ['-rf', path.join(overlay, 'stray')]);
+	await install([], log);
+	assert.ok(!existsSync(path.join(overlay, 'stray')));
+	await remove(['stray'], log);
+});
+
 test('restore (install with no sources) brings back overlay modules from the overlay lock', async () => {
 	execFileSync('rm', ['-rf', path.join(overlay, 'extra')]);
 	await install([], log);

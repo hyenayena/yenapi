@@ -1,11 +1,14 @@
+import path from 'node:path';
 import type {Command, Setting, SettingsTab, Subcommand} from './api.js';
-import {checkDevRoot, readMode, runningMode, writeMode, type ModeState, type RootMode} from './mode.js';
+import {checkDevRoot, compareDevRoot, readMode, runningMode, writeMode, type ModeState, type RootMode, type Running} from './mode.js';
 import {usageError} from './usage-error.js';
 
 export type ModeCommandOptions = {
 	stateDir: string;
 	codeRoot: string;
 	writable: boolean;
+	/** The modules that run now: a working copy without one of them is refused. */
+	modules?: () => Promise<Running[]>;
 	extraSettings?: () => Setting[];
 };
 
@@ -14,14 +17,15 @@ const subcommands: Subcommand[] = [
 	{name: 'image', usage: 'mode image', description: 'Start from the image (/app) from the next start on', agent: 'confirm'},
 	{
 		name: 'dev',
-		usage: 'mode dev [path]',
+		usage: 'mode dev [path] [--without]',
 		description: 'Start from a working copy of the repo from the next start on',
 		args: [{name: 'path', description: 'The working copy (default /workplace/yenapi)'}],
+		options: [{name: '--without', description: 'Also when modules that run now would be missing'}],
 		agent: 'confirm',
 	},
 ];
 
-const NEXT_START = 'Takes effect on the next start.';
+const NEXT_START = 'Takes effect on the next start (restart).';
 const USAGE = 'mode [subcommand]';
 
 export async function createModeCommand(opts: ModeCommandOptions): Promise<Command> {
@@ -29,12 +33,21 @@ export async function createModeCommand(opts: ModeCommandOptions): Promise<Comma
 	const running = (): RootMode => runningMode(opts.codeRoot, state);
 	const where = (mode: RootMode, s: ModeState) => (mode === 'dev' ? `dev (${s.devRoot})` : 'image');
 
-	const save = async (mode: RootMode, devRoot = state.devRoot): Promise<void> => {
+	const save = async (mode: RootMode, devRoot = state.devRoot, without = false): Promise<string[]> => {
+		let older: string[] = [];
 		if (!opts.writable) throw new Error('The start mode needs YENA_DATA: it is kept in the host state there');
-		if (mode === 'dev') await checkDevRoot(devRoot);
+		if (mode === 'dev') {
+			await checkDevRoot(devRoot);
+			const diff = await compareDevRoot(devRoot, (await opts.modules?.()) ?? []);
+			older = diff.older;
+			if (diff.lost.length > 0 && !without) {
+				throw new Error(`${devRoot} would run without modules that run now:\n${diff.lost.map(l => `  ${l}`).join('\n')}\nClone or update them in ${path.join(devRoot, 'modules')}, or add --without to go on without them`);
+			}
+		}
 		const next = {mode, devRoot};
 		await writeMode(opts.stateDir, next);
 		state = next;
+		return older;
 	};
 
 	const tab = (): SettingsTab => ({
@@ -49,7 +62,7 @@ export async function createModeCommand(opts: ModeCommandOptions): Promise<Comma
 					{value: 'dev', label: 'Working copy', description: `${state.devRoot}; falls back to the image when it cannot start`},
 				],
 				get: () => state.mode,
-				set: value => save(value === 'dev' ? 'dev' : 'image'),
+				set: async value => void (await save(value === 'dev' ? 'dev' : 'image')),
 			},
 			...(opts.extraSettings?.() ?? []),
 		],
@@ -78,8 +91,10 @@ export async function createModeCommand(opts: ModeCommandOptions): Promise<Comma
 				case 'image':
 				case 'dev': {
 					if (sub === 'image' && args.length > 0) throw usageError('mode image takes no arguments');
-					if (args.length > 1) throw usageError('mode dev takes at most one path');
-					await save(sub, args[0]);
+					const paths = args.filter(a => a !== '--without');
+					if (paths.length > 1 || paths[0]?.startsWith('-')) throw usageError('Usage: mode dev [path] [--without]');
+					const older = await save(sub, paths[0], paths.length < args.length);
+					if (older.length > 0) log(`Older there than what runs now: ${older.join(', ')}`);
 					log(`Start from: ${where(state.mode, state)}. ${state.mode === running() ? 'Already running so.' : NEXT_START}`);
 					return;
 				}
